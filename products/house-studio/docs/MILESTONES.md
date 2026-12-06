@@ -1,0 +1,290 @@
+# Milestones: `house-studio`
+
+Status: Draft · Last updated: 2026-12-07 (M2 slice 2: stairs and slab openings)
+
+Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
+
+| Milestone | Status      |
+| --------- | ----------- |
+| M0        | Done        |
+| M1        | Done        |
+| M2        | In progress |
+| M3 to M6  | Not started |
+
+---
+
+## M0: Foundations ✔ (2026-12-02)
+
+- Monorepo scaffold: pnpm workspaces, Turborepo, TypeScript strict, ESLint, Prettier, Vitest, Playwright, CI
+- App shell: Vite + React; `@keystone/ui` seed (tokens, layout, toolbar, panel, inspector)
+- 3D viewport: orbit/pan/zoom, grid, units display, selection highlight, perf overlay
+- `@keystone/doc-model` skeleton: entity store, commands, undo/redo, autosave to OPFS, save/open `.hsproj`
+
+**Demo:** open the app, place an object, move it, undo/redo, reload the tab and it's still there.
+
+**Delivered:** all of the above, with a `Block` (massing box) as the stand-in element. Extras beyond scope:
+
+- Merged undo steps for rapid edits (nudges, colour picker)
+- Metric and imperial units per project, with a length parser that accepts `1.2m`, `120cm`, `4' 6 1/2"`
+- Hover highlight, x-ray selection outline, arrow-key nudging, multi-select (Shift-click, Ctrl+A)
+- New project is undoable instead of a confirm dialog
+
+**Verified:** 103 unit tests, 3 Playwright end-to-end tests (the demo above, delete-undo, unit entry), lint, types and build all pass. Checked by eye in light and dark mode on the WebGPU backend.
+
+**Not verified:** the WebGL2 fallback path by eye, Safari and Firefox, the CI workflow itself (no git remote yet), and Save/Open through the browser file dialogs (the `.hsproj` format is unit-tested).
+
+## M1: Core modeling ✔ (2026-12-06)
+
+- ✔ Wall tool with snapping, inference guides, numeric length/angle entry
+- ✔ Auto-joins (L/T/X), edit by dragging endpoints, thickness, height, justification; wall types with layers
+- ✔ Doors and windows hosted in walls, parametric, starter type library
+- ✔ Levels, floor slabs, ceilings; rooms auto-detected with names and areas
+- ✔ Synced 2D plan view and 3D view; dimension tool
+
+**Demo:** model a 2-storey, 3-bedroom house from scratch in under 15 minutes. See [the demo run](#demo-run--2026-12-06).
+
+### Slice 1: Walls ✔ (2026-12-02)
+
+- `@keystone/geometry`: vectors, line and segment intersection, polygons, ear-clipping triangulation, prism extrusion
+- `Wall` entity (reference line, thickness, height, justification); document schema v2 with a v1 migration
+- Join solver: L, T, X and n-way joins, mixed thicknesses and justifications, square-end fallback for joins sharper than about 15°
+- Wall tool (`W`): click corners; click the first corner to close a room. Snaps to endpoints, midpoints and points on walls (at a wall's base or top edge), locks 0/45/90° directions (Shift: 15° steps, Alt: free), aligns with existing corners, with dashed guides and a live length/angle label. Type a length (`3.6m`, `12' 6"`) or `length<angle` and Enter. Backspace removes the last corner; the whole chain is one undo step
+- Editing: select walls, drag to move (joined walls stretch to follow), drag end handles to reshape, inspector for length, angle, thickness, height and justification (several walls at once too), settings for new walls
+
+**Verified:** 158 unit tests (including sampling tests that wall outlines tile with no gaps or overlaps for L, T, X, Y and mixed layouts) and 7 Playwright tests (4 new: closed room with typed lengths, undo/redo and reload; typed-entry feedback and Backspace; inspector edits; new-wall settings). Checked by eye in Chrome on WebGPU, light and dark: drawing a room by clicking and by typing, snapping from a wall's top edge, T joins, endpoint drag and wall move with neighbours following.
+
+**Not yet:** wall types with layers (thickness lives on the wall for now; types will migrate it), walls crossing mid-span without a shared point don't join, very sharp joins (under about 15°) can leave a small notch at the outer corner.
+
+**Next slice:** doors and windows hosted in walls (needs openings cut in wall geometry), then rooms, slabs and levels, then the 2D plan view.
+
+### Slice 2: Doors and windows ✔ (2026-12-04)
+
+- `Opening` entity hosted by a wall: type, centre offset along the wall's reference line, width, height, sill, hinge jamb and the face it opens towards. Document schema v3; v1 and v2 documents load unchanged, and openings whose wall is missing are dropped on load
+- Starter type library (built in): single door, double door, sliding glass door, open passage; casement, fixed and sliding windows. Each has standard sizes and its own frame, leaf, glazing and handle model; hinged doors draw their swing on the floor
+- Real holes: the wall mesher cuts a rectangular hole through the full thickness for each opening and the wall stays a closed solid of the right volume (tested at L corners, T joins, three-way joints and over random layouts)
+- Door (`D`) and window (`N`) tools: hover a wall to preview with live gap dimensions to the nearest corner, joining wall or opening. Snaps to the middle between those or to whole 50 mm (1") gaps from the nearer one; type a distance from the nearer one and Enter. Doors open towards the side you point from. Tool settings pick the type and size of the next ones
+- Openings keep 10 mm from corners, joining walls and each other. Ones that can't fit (say, after a wall gets shorter than a window) stay in the document uncut, drawn as red ghosts with an inspector warning
+- Editing: select an opening and drag it along its wall (it stops at neighbours); inspector for name, type, width, height, sill, and left and right gaps (type a gap to move it there), swap hinge, open the other way. Sizes that don't fit are rejected
+- Walls carry their openings: moving or reshaping a wall keeps each opening's distance from the wall end that didn't move, then shifts it the least distance needed to fit. Deleting a wall deletes what it hosts. Every edit is one undo step
+
+**Verified:** 190 unit tests (32 new: opening placement, fitting and following, gap readouts, hole meshing with closed-mesh and volume checks, schema migration) and 9 Playwright tests (2 new: place a door and a window, edit them by gaps and size, refit when the wall shortens, undo, cascade delete and reload; tool type presets, a typed distance and dragging along the wall). Checked by eye in Chrome on WebGPU, light and dark: placing with live dimensions, holes from both faces, door swing flipping inside, gap and size edits, refit on reshape, drag stopping 10 mm from a neighbour, delete and undo, the conflict ghost and warning.
+
+**Not yet:** opening types are a built-in library with sizes kept on each opening (a document-level type editor comes with wall types), openings are rectangular, and an opening can't span a place where another wall ends against its host. Not checked by eye: the WebGL2 fallback, Safari and Firefox.
+
+**Next slice:** rooms, slabs and levels, then the 2D plan view (with door and window symbols).
+
+### Slice 3: Rooms, slabs and levels ✔ (2026-12-04)
+
+- `Level` entity: name, floor elevation, floor-to-floor height and slab thickness. Walls, blocks and rooms stand on a level, and walls only join walls on their own level. Document schema v4; older documents load with everything on a ground level
+- Levels in use: a level bar in the viewport switches the level being worked on (also `PgUp` / `PgDn`), adds a level on top (one floor-to-floor height up) and can show every level at once. Levels above the active one are hidden so you can see in; only the active level can be picked; the grid moves to its floor; corners on the level below give alignment guides for stacking walls. The level inspector edits name, floor height, floor-to-floor and slab; changing a level's floor or height moves the levels above with it. Deleting a level deletes what's on it, as one undo step
+- Rooms found from the walls: every area the walls on a level enclose is a room, traced along the walls' inner faces through L, T and n-way joins, around walls that jut in, less any free-standing walls inside. A `Room` keeps what the user gives it (name, ceiling height) and a point inside it
+- Rooms follow their walls in the same undo step as the wall edit: closing an area creates "Room N", moving walls keeps the name, a wall across a room leaves the name on the part holding its label, deleting the wall between two rooms keeps the larger one's name, and opening a room up removes it
+- Each room has a label with its name and area; clicking the label (or the floor) selects it. Room inspector: name, area, perimeter, level and ceiling height, for several rooms at once too. The project shows room count and total area
+- Floors under each room, a floor slab under each enclosed group of walls (to their outer faces) hanging below the level's floor, and ceilings that face down only, so they never block the view from above
+- Shared packages: `@keystone/doc-model` gained commit hooks (edits that run inside a transaction just before it commits, so derived entities stay in the same undo step); `@keystone/geometry` gained a label-point finder (pole of inaccessibility); `@keystone/engine-3d` picking skips hidden objects and lets the caller refuse a pick, and the grid can move to any height
+
+**Verified:** 216 unit tests (26 new: room tracing with T and four-way joints, jutting and free-standing walls, L shapes; rooms followed through moves, splits, merges and opening up; level stacking; commit hooks; label points; schema v4 migration) and 11 Playwright tests (2 new: rooms created, split, renamed, moved, merged, undone and reloaded; levels added, drawn on, switched, hidden, restacked, deleted, undone and reloaded). Checked by eye in Chrome on WebGPU, light and dark, from screenshots of the test browser: a two-level house with floors and slabs, upper levels hidden from below, a selected room outlined, labels readable.
+
+**Not yet:** rooms need walls all round (no room separation lines for open plans yet); labels show through walls; ceilings can't be seen from the orbit camera, so they matter once there is a walk mode and plan views; slabs are derived only (no slab editing or holes until stairs in M2); no copy-a-level yet; wall heights don't follow their level's height; at the default camera angle walls hide most floors, so labels are the easy way to pick rooms. Not checked by eye: the WebGL2 fallback, Safari and Firefox.
+
+**Next slice:** the synced 2D plan view (walls cut at 1.2 m, door swings, room labels) and the dimension tool, which complete M1.
+
+### Slice 4: Plan view and dimensions ✔ (2026-12-05)
+
+Design in [ADR 0003](../../../docs/decisions/0003-plan-view-svg-from-plan-model.md): the plan is SVG drawn from a pure plan model, both views share one editor-view interface, and dimensions are attached to what they measure.
+
+- Views: a Plan / 3D / Split switch in the top bar (`P` flips between plan and 3D). Split shows both side by side; input goes to the view under the pointer, and selection and hover show in both. The choice is kept per browser, not in the document
+- The plan of the active level, cut 1.2 m above its floor: walls the plane cuts as solid poché, broken where doors and windows pass through; lower walls as outlines; door frames, swing arcs and open leaves; window frames and glass, with the wall faces seen below the sill; windows above the cut dashed; openings that don't fit in red; room floors and labels; blocks; the level below faintly; a grid with 1 m and 5 m lines. Line weights stay the same at any zoom. Drag empty space or right-drag to pan, wheel or pinch to zoom about the pointer, `F` fits. The plan fits the level when it first appears and on load, never on its own mid-edit
+- Every tool works in the plan: draw walls by clicking or typing, place doors and windows with live gaps, pick by clicking inside or within 4 px of a door, window, wall or block (inside a room picks the room), drag to move, drag wall end handles, place blocks
+- `Dimension` entity (document schema v5; v4 documents load unchanged) and the dimension tool (`M`): click two points, then where the line goes. It snaps to wall corners, wall ends, and door and window edges; straight across (0/45/90°) to a wall face; to any point on a face; then the grid. Shift: 15° steps; Alt: no snapping; Backspace steps back; Esc cancels. It measures along the direction from the first point to the second
+- Dimensions are attached to what they snapped to (corners, faces, wall ends, jambs) and follow every edit in the same undo step; deleting a wall or opening deletes the dimensions attached to it. Drawn over both views with ticks, values reading left to right or bottom to top. Click the line or value to select; drag to move the line; the inspector shows the length, which ends are attached and the angle
+- Shared packages: `@keystone/engine-3d` framing fits the narrower field of view (so tall split panes fit) and measures its container first (so fitting right after a layout change is right); `@keystone/ui` gained a dimension icon
+
+**Verified:** 257 unit tests (41 new: plan drawing of walls, doors, windows cut and above the cut, low walls, conflicts, rooms, blocks and the level below; plan picking order; plan camera pan, zoom, fit and grid steps; dimension anchors, geometry, following edits and deletion with their walls; dimension snapping; dimension layout and hit testing; schema v5) and 13 Playwright tests (2 new: draw, place a door and a window, select and edit in the plan, split view with a 3D pick shown in the plan, zoom about the pointer, view and drawing kept over a reload; a corner-to-corner dimension stretched by a wall move, undone, selected by its value, deleted, undone, reloaded, shown in 3D and deleted with its wall). Checked by eye in Chrome on WebGPU: split view in dark (room, door swing and window from the plan, dimensions in both views) and light (room labels, both views fitted side by side).
+
+**Not yet:** one dimension per pair of points (no chains, angular, radial or automatic dimensions); dimension values can't be typed to move what they measure; dimensions can't attach to blocks or room outlines; no box select in the plan; wall hatches and line weights by wall type wait for wall types; plan export to PDF comes in M3. Not checked by eye: the WebGL2 fallback, Safari, Firefox, touch input.
+
+### Close-out: wall types with layers ✔ (2026-12-05)
+
+Design in [ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md): wall types are document entities with layers, each wall points at one, and the wall keeps its thickness as the type's total.
+
+- `WallType` entity: a name and layers listed exterior first, each a built-in material and a thickness. Walls gain `typeId` and `flipped`. Document schema v6; the v5 migration turns each distinct wall thickness into a generic type ("Generic wall, 150 mm"), so walls keep their shape
+- Starter library in code, copied into the document when first used: generic 200 mm, brick cavity, rendered block, timber frame, concrete, stud partition, block partition. Built-in materials (brick, blockwork, concrete, insulation, timber, cladding, render, plaster, plasterboard, air gap, generic), each with a face colour, a cut colour and a plan hatch
+- Exterior side: a wall's exterior is its right face looking from start to end, unless flipped. The wall tool flips the walls of a room drawn clockwise, so exteriors face out either way; Flip in the inspector swaps one wall
+- Inspector: a Type list (project types, then the library) for walls and for the wall tool; a Layers panel to rename the type, change each layer's material and thickness, reorder, add and remove layers, flip the wall and duplicate the type for the selected walls. It says how many walls an edit changes. Editing a type changes every wall of that type and refits their openings, as one undo step
+- Typing a thickness for a wall (or the wall tool) gives it a variant type, "Brick cavity wall, 400 mm", with the thickest layer resized; a type with the same layers is reused instead of making another. The other walls of the type keep it
+- Plan: each cut wall is drawn as one hatched band per layer (brick and timber diagonals, blockwork and insulation crosshatch, concrete dots, finishes and air plain) under the wall outline; generic walls stay plain poché. Hatch spacing stays the same at any zoom
+- 3D: each long face shows that side's finish, the top shows the layers in cut colours, and wall ends and door and window reveals show each layer; the wall stays one closed solid
+- Shared packages: `@keystone/ui` gained a `Select` (native, with option groups) and arrow, close, copy and flip icons
+
+**Verified:** 269 unit tests (12 new: the type library and layer rules, layer bands with flipping and scaling, face materials, variants and reuse, the v5 migration in metric and imperial, load repair of missing types and mismatched thicknesses; layered wall meshes stay closed with the right volume at joins and openings, both ways round; one hatched band per layer around a door in the plan) and 15 Playwright tests (2 new: pick a layered type for a room, edit a layer for every wall, vary one wall's thickness, flip, undo, redo and reload; the tool's type for new walls, a clockwise room with brick still outside, and a tool thickness that draws with a variant). Checked by eye in Chrome on WebGPU, light and dark, from screenshots of a fresh browser: a brick cavity house with a stud partition, a door and two windows, in split, plan close-up and 3D, and the Layers panel. A real autosaved v5 document loaded through the migration with no errors.
+
+**Not yet:** no layer priorities at joins: each wall's layers run to its join line, so they line up at a corner only when both walls have the same layers the same way round (mixed types meet band against band); variants can pile up, and there is no list of the project's types or a way to delete unused ones; materials are built in until M2 materials; walls lower than the plan cut are outlines without layers; only one wall type per wall (no stacked or sloped walls). Not checked by eye: the WebGL2 fallback, Safari, Firefox.
+
+### Demo run ✔ (2026-12-06)
+
+The M1 demo timed in Chrome on WebGPU, driving the real editor with mouse and keyboard from an empty project: a 10 × 8 m house on two storeys. Ground floor: living room, kitchen, hall, WC and study. Upper floor: three bedrooms, a bathroom, a landing and a corridor. Brick cavity outside walls, block partitions, 10 doors, 16 windows, every room named, two overall dimensions, then a look in 3D.
+
+- **Time:** 7.4 minutes, by Claude driving the editor in a browser (about a minute of that was an input problem in the automation, not the editor). The same house, scripted as an e2e test, takes 118 actions (clicks, shortcuts and typed values); at 4 to 6 seconds an action, a person who knows the tools should take about 8 to 12 minutes. Not yet timed with a person.
+- **Fixed from the run:**
+  - Starting a wall on another wall landed wherever the pointer was (4490 mm instead of 4500), so every length, area and gap after it had decimals. Points on a wall now snap to whole drawing steps from its nearer end, and the wall tool shows that distance while hovering.
+  - A wall drawn across another didn't join it, so the rooms on both sides disappeared and lost their names (here, the upstairs corridor wall across the bathroom wall). The wall tool now splits a new wall where it crosses others; Backspace takes it back whole.
+  - Naming eleven rooms took three actions each. Double-clicking a room label now puts the cursor in its name.
+- **Left as is**, for M2 or later: room labels show through walls in 3D; walls stop at their own height, so the slab edge shows as a grey band between storeys; there is no copy-a-level, so the upper outline is drawn again (quick, since it snaps to the corners below); the tool's wall type is picked again on each level; moving or reshaping a wall across another still doesn't join it.
+
+**Verified:** 272 unit tests (3 new: where a new wall crosses others; on-wall snapping now tested for whole steps from the nearer end) and 17 Playwright tests (2 new: the whole demo, checking exact totals of 17 walls and 120 800 mm of wall, 11 rooms and 142.8 m², 10 doors and 16 windows, kept over a reload, and logging its action count; a wall drawn across another making four rooms, and Backspace taking a split wall back whole). Checked by eye in Chrome on WebGPU, dark and light: the demo house in plan and 3D, the distance readout on a wall, a wall drawn across the cross wall making rooms on both sides, and double-click renaming.
+
+**Not verified:** a timed run by a person; the WebGL2 fallback, Safari and Firefox.
+
+**Next:** M2.
+
+## M2: Roofs, stairs, furnishing, materials
+
+- Roof generator from footprint: gable, hip, shed, flat; overhangs and pitch
+- Stairs: straight, L and U; auto openings in slabs above
+- Asset library (glTF) with search, drag and drop, wall/floor snapping, instancing
+- PBR materials: paint, tile, wood, stone presets; per-face assignment
+- Lighting: sun from location + date/time, interior lights, HDRI environments
+
+**Demo:** a fully furnished, textured house that looks good in real time.
+
+Slices, in order: 1 roofs; 2 stairs and slab openings; 3 materials; 4 furnishing and the asset library; 5 lighting; then the demo run.
+
+### Slice 1: Roofs ✔ (2026-12-06)
+
+Design in [ADR 0005](../../../docs/decisions/0005-roofs-from-footprints-by-weighted-skeleton.md): a roof is an entity over a footprint, each of its edges sloping or a gable, shaped by a weighted straight skeleton.
+
+- `@keystone/geometry` gained `straightSkeleton(polygon, weights)`: a weighted straight skeleton as a wavefront simulation (edge, split and collapse events, parallel edges overtaking, forced events so it always moves on) that checks its own result and returns null rather than a wrong one
+- `Roof` entity: outline, one slope-or-gable kind per edge, pitch, overhang, thickness and base height. Document schema v7 (v6 loads unchanged). Hip, gable, shed and flat are arrangements of edges, so any mix works
+- Roof tool (**R**): hover inside a house to see the roof it would get, in 3D and the plan; click to add it. It covers everything the outside walls enclose, sits on the tallest wall under its edges, and picks the first arrangement of the chosen shape that can be built. Clicking a footprint that has a roof selects it
+- Inspector: shape (Hip, Gable, Shed, Flat), Turn ridge (gables to the other wing ends, or a shed to the next edge it can slope from; hidden when there's no other way round), pitch, overhang, thickness, base height, the top height and roof area, and each edge as Slope or Gable. Edits that would leave a roof unbuildable are refused
+- Roofs follow their walls: move, reshape or nudge a wall and the roof moves with it in the same undo step (and live while dragging); gables stay on the edges that carry on from gables
+- 3D: covering, soffit and fascias as one closed solid; under each gable edge a panel as deep as the wall below, in its outside and inside finishes. Plan: the eave line, ridges, hips and valleys dashed. Roofs are picked by a click near their lines or in the overhang (a click inside a room still picks the room) and never dragged
+- A Roofs toggle in the level bar hides every roof to see into the rooms; the roof tool turns roofs back on
+- Shared packages: `@keystone/ui` gained roof and rotate icons, and segmented controls in a field share its width out
+
+**Verified:** 311 unit tests (39 new: the skeleton on squares, rectangles, gables, sheds, L, T, plus, U and a narrow arm, at millimetre scale, refusing bad input, and fuzzed over 300 random stepped outlines with mixed weights, 300 star outlines and 300 outlines with gables at inside corners (right or null, and the near-upright retry always valid); roof shapes and turning, offsets, hip, gable, shed and flat geometry as closed solids with the right volume, L roofs in every shape, random stepped footprints in every shape, refusing unreachable edges and too much overhang, gable profiles and infill, the wall under an edge, following a footprint and carrying edges across; arranging and turning past unbuildable arrangements; the plan's roof lines, bounds and pick order; schema v7) and 18 Playwright tests (1 new: add a gable roof, a second click selecting it, turn the ridge, undo and redo, hip at 45° with the top height checked, a refused pitch, a wall moved 1 m taking the roof with it, undo and redo, hide and show, delete and undo, reload). Checked by eye in Chrome on WebGPU, dark and light: an L-shaped house with gable, turned, hip and shed roofs in 3D, split and plan, the preview while hovering, a wall nudge with the roof following, hide and show, and a reload. That check found and fixed three things: turning an L's gables put two side by side (now never), the shape control overflowed the inspector, and roof lines were invisible on the dark plan.
+
+**Not yet:** no drawn roof outlines, so no lean-to over a lower wing and no roof over part of a house; roofs over separate footprints or levels don't join; walls don't rise to the roof (the gable panel belongs to the roof, so no windows in gables yet); no dormers, skylights or roof windows; the roof hides the rooms under it in 3D unless roofs are hidden; a gable at an inside corner, or a shed sloping from a short edge, can't always be built and is refused. Not checked by eye: the WebGL2 fallback, Safari, Firefox.
+
+### Slice 2: Stairs and slab openings ✔ (2026-12-07)
+
+Design in [ADR 0006](../../../docs/decisions/0006-stairs-and-slab-openings.md): a stair is an entity on a level that climbs to the floor of the next, and its footprint is cut out of the floor above by polygon booleans.
+
+- `@keystone/geometry` gained regions, which are polygons with holes:
+  - `unionPolygons`, `subtractPolygons` and `intersectPolygons`, on Clipper2 (`clipper2-ts`)
+  - `triangulateRegion`, on earcut, with skipped points put back so solids stay closed
+  - `extrudeRegion`
+  - Both libraries are plain JavaScript, so there's still no WASM
+- `Stair` entity: shape (straight, L or U), foot, direction, side, width, risers, going, risers to the landing, and the gap between a U's flights. Document schema v8 (v7 loads unchanged). The rise is derived: to the floor of the level above, or the level's own height on the top level
+- Stair tool (**S**): click the foot, then the way up; an L or U turns where you click.
+  - It snaps to corners and wall faces; Shift gives 15° steps. A preview shows in the plan and in 3D, before the first click and between clicks.
+  - New stairs get as few risers as keep each one under 180 mm. They lie on whichever side of their edge keeps them out of walls.
+  - Esc, Backspace or undo drops the foot.
+- Inspector:
+  - Fields: name, shape, width, risers, going, risers to the landing (L and U) and gap (U), with Turn (a quarter about its middle) and Flip (to turn the other way).
+  - Readouts: riser height, rise, pitch and walking length.
+  - Warnings past comfortable limits (risers over 220 mm, goings under 220 mm, steeper than 42°, or a stride outside 550 to 700 mm), with a button for the riser count that fits.
+  - Edits that can't make a stair are refused.
+- Stairs move with the selection (drag or nudge), are counted and deleted like other elements, and are counted in the project panel
+- 3D:
+  - Each flight is a closed stepped solid over a 150 mm waist, the landing is a box, and the treads are wood.
+  - The stair's footprint is cut out of the floor slab and room floors of the level above, and out of the ceilings of rooms on its own level.
+- Plan:
+  - The stair is filled. Treads under the 1.2 m cut are solid and those above are dashed, with a break line, the walking line with an arrow, and a circle at the foot.
+  - On the level above, the opening is drawn as a void with the whole stair seen from above.
+- Shared packages: `@keystone/ui` gained a stair icon. The roof's triangle collector became a shared `meshSink` for roofs and stairs
+
+**Verified:** 343 unit tests and 19 Playwright tests.
+
+- 32 new unit tests:
+  - Booleans with holes, notches, splits, islands in holes and empty input.
+  - Triangulation area and kept collinear points.
+  - Closed extrusions with the right volume.
+  - Rise and riser counts.
+  - Straight, L and U layouts and footprints, and landing clamping.
+  - Closed solids for every shape, tread area and flight volume.
+  - Plan lines at the cut and seen from above.
+  - Warnings, quarter turns and flips, and schema v8.
+- 1 new Playwright test:
+  - Two levels, and Esc dropping a foot.
+  - A straight stair along a wall that lies away from the wall, and its readouts.
+  - An L with undo and redo, and a refused landing.
+  - A U, then a turn and undo.
+  - Too few risers warned and fixed.
+  - The opening on the level above.
+  - Select, nudge and undo; delete and undo; reload.
+
+Checked by eye in the built-in browser on WebGPU, dark and light:
+
+- Straight, L and U stairs in plan and 3D.
+- The treads seen through the opening from above, and the void on the level above.
+- An L placed against a wall turning away from it.
+- A stair dragged across the room.
+
+**Not yet:**
+
+- No winders or spiral stairs, and no railings or balustrades.
+- Openings cover the whole footprint rather than just where headroom needs them, and room areas don't subtract them.
+- No openings drawn by hand (voids, lift shafts).
+- A stair on the top level climbs its level's height to nowhere.
+- Stairs aren't checked against walls, doors or each other once placed.
+
+Not checked by eye: the WebGL2 fallback, Safari, Firefox, imperial units.
+
+## M3: Import v1 + exports → **MVP, private beta**
+
+- Image/PDF underlay with scale calibration and trace tools
+- DXF import: layers as underlay, layer → element mapping
+- glTF/GLB, OBJ, FBX, STL as furniture or reference geometry
+- Exports: glTF, OBJ, PNG render, PDF floor plan
+- Onboarding, sample projects, crash reporting, analytics (privacy-respecting)
+
+**Demo:** take a real floor-plan photo, trace it into a full 3D house, furnish and export in under 10 minutes.
+
+## M4: Import v2, automatic recognition (the differentiator)
+
+- Floor-plan recognition: image/PDF → walls, openings, rooms, labels, scale ([pipeline](IMPORT-PIPELINE.md#4-floor-plan-recognition-the-differentiator-m4))
+- Review UI with confidence highlighting and quick-fix tools
+- IFC import and export
+- DWG import, once the licensing route is decided (PRD Q4)
+- Import accuracy benchmark in CI
+
+**Demo:** upload a typical residential plan, get a corrected 3D model in under 3 minutes; ≥ 90% of walls right before review.
+
+## M5: Presentation and documentation
+
+- Photo mode (path-traced stills with denoising)
+- Walkthrough and flythrough video export; WebXR VR; USDZ for AR on phones
+- 2D drawings: plans, elevations, sections, dimensions → PDF and DXF
+- View-only share links (3D in the browser, no account needed)
+
+**Demo:** produce a client-ready package (renders, video, drawings, share link) from one project.
+
+## M6: Cloud and collaboration → **public launch**
+
+- Accounts, teams, cloud projects, version history
+- Real-time co-editing (Yjs), presence, comments pinned in 3D
+- Billing for the freemium tiers (PRD Q3)
+- Asset marketplace groundwork
+
+**Demo:** two people edit the same house live from different machines.
+
+---
+
+## Later (P2)
+
+AI layout generation from a brief · cost estimation and bill of materials · LiDAR (RoomPlan USDZ) and point-cloud import · plugin API · site and landscape tools · daylight and energy analysis.
+
+Unscheduled feature ideas live in [FEATURE-IDEAS.md](FEATURE-IDEAS.md).
+
+## Top risks and mitigations
+
+| Risk                                       | Mitigation                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Recognition accuracy too low to impress    | Ship manual-assisted import first (M3); review UI makes partial results useful; benchmark from day one |
+| Wall-join and roof geometry edge cases     | Fuzz tests, golden tests, robust 2D booleans (Clipper2), fallbacks that never crash the model          |
+| Browser performance on large projects      | Instancing, LOD, worker-based regeneration, perf budgets in CI; Tauri desktop for heavy users          |
+| DWG licensing cost or GPL obligations      | DXF-first; formal licensing review before M4                                                           |
+| Dataset licences block commercial training | Verify licences before use; collect opt-in data from beta                                              |
+| Scope creep toward full BIM                | Out-of-scope list in the PRD; every new feature must serve a primary user's job                        |

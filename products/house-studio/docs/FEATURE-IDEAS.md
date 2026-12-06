@@ -1,0 +1,67 @@
+# Feature ideas: `house-studio`
+
+Status: Backlog · Last updated: 2026-12-06
+
+Feature ideas from the user that aren't scheduled yet. Each one keeps what was asked, what already exists or is planned, and the questions to settle before it's built. When an idea is picked up, move its scope into the [PRD](PRD.md) and [Milestones](MILESTONES.md) and mark it `Scheduled` here.
+
+Status: `Idea` → `Scheduled` (in a milestone) → `Done`, or `Parked`.
+
+Two things several ideas need:
+
+- **A plot (site) entity:** the land boundary, its size and setbacks. The pre-built houses (3) fit a house to it, and compound walls, gardens and pools (7) stand on it.
+- **Moving around the house:** WASD movement (2) and the third-person walk (4) share a camera controller and collision with walls, doors and stairs.
+
+---
+
+## 1. More types for everything, and materials
+
+- **Status:** Idea (partly under way)
+- **Asked (2026-12-06):** several types of walls, windows, doors, roofs, compound walls and so on, and a choice of materials. It must never be a bottleneck: good defaults, with no list of choices in the way. Whoever wants something different clicks to open the choices and picks a type or material.
+- **What exists:** wall types with layers and a starter library of 7 ([ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md)); a built-in library of 7 door and window types, with sizes kept on each opening; roofs in hip, gable, shed and flat, with any edge a slope or a gable; built-in wall materials.
+- **Planned:** PBR materials (paint, tile, wood, stone) with per-face assignment in M2 slice 3.
+- **To add:** door and window types as document entities with an editor, like wall types; more starter types for every element; compound wall types (see 7); one material picker shared by walls, floors, roofs, openings and site.
+- **Principle for every picker:** defaults first, choices behind a click. Tools draw with a sensible type straight away, and the inspector shows the current type with a way to change it.
+
+## 2. WASD movement
+
+- **Status:** Idea
+- **Asked (2026-12-06):** move around the 3D view with W, A, S and D.
+- **What exists:** an orbit, pan and zoom camera in `@keystone/engine-3d`.
+- **Open question:** W, D and others are tool shortcuts (wall, door). Likely answer, as in game-engine editors: WASD moves only while the right mouse button is held in 3D, plus Q and E for down and up; in the walk mode (4) WASD always moves.
+
+## 3. Pre-built houses
+
+- **Status:** Idea
+- **Asked (2026-12-06):** choose a kind of house (1, 2 or 3 BHK, duplex, villa, other types) and the size of the land, and get a complete, good-looking house to start from.
+- **Planned:** sample projects in M3; AI layout generation from a brief is P2 in the PRD.
+- **Likely shape:** a library of designed templates first, fitted to the plot's size and setbacks, then generation from a brief. The result is an ordinary editable document (walls, openings, rooms, roofs, stairs), committed as one undo step.
+- **Open questions:** which kinds of house and which regions come first; fitting templates to plots (stretching rooms within limits, or picking the nearest of several sizes); local rules such as setbacks, and whether to offer orientation preferences.
+
+## 4. Walk through the house in third person
+
+- **Status:** Idea
+- **Asked (2026-12-06):** once the house is done, walk around it in a third-person view.
+- **Planned:** walkthroughs in the PRD's Visualize pillar; walkthrough video in M5.
+- **Needs:** a character and a follow camera, collision with walls, doors that open or let you through, stairs (M2 slice 2) and floors on every level, ceilings shown from inside, and the roof shown again once you're in. A first-person option comes almost for free.
+
+## 5. Export the architectural plan
+
+- **Status:** Planned, M3 and M5
+- **Asked (2026-12-06):** once the house is done, export its plan.
+- **Planned:** PDF floor plan in M3; plans, elevations, sections and dimensions as PDF and DXF in M5. The plan view is drawn from a pure plan model so the same model feeds PDF and DXF export ([ADR 0003](../../../docs/decisions/0003-plan-view-svg-from-plan-model.md)).
+- **To add when it's built:** a title block, scale, north arrow, room schedule, and paper sizes.
+
+## 6. Game-engine-quality renders on export
+
+- **Status:** Planned, M5
+- **Asked (2026-12-06):** the editor's graphics are good for building, but exports need striking, Unreal-Engine-class visuals.
+- **Planned:** photo mode (path-traced stills with denoising) and walkthrough video in M5; the PRD's bar is Lumion and Twinmotion.
+- **Open question:** whether a path tracer in the browser is enough, or whether exports also go to a server-side renderer for the best stills and videos. Decide with an ADR before M5.
+
+## 7. Compound walls, pools, trees, gardens and lawns
+
+- **Status:** Idea
+- **Asked (2026-12-06):** build compound walls, pools, trees, gardens, lawns and more around the house.
+- **Planned:** site and landscape tools are P2 in the PRD; a landscape designer is listed as a spin-off in [the idea backlog](../../../docs/IDEAS.md).
+- **Likely shape:** a plot (see the top of this page) with ground surfaces (lawn, paving, gravel, soil) as regions; compound walls as wall types along the plot boundary, with gates as openings; pools as a cut in the ground with a coping and water; trees, plants and garden furniture from the asset library (M2 slice 4).
+- **Open questions:** sloped land and terrain, or flat plots first; pools need real booleans in the ground, so Clipper2 or Manifold join `@keystone/geometry`. The PRD keeps multi-building site planning out of v1; one house on one plot isn't that.

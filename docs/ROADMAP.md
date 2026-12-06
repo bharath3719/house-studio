@@ -1,0 +1,35 @@
+# Portfolio roadmap
+
+Last updated: 2026-12-07
+
+## Now
+
+- **house-studio: M0 Foundations done (2026-12-02).** Monorepo, editor shell, WebGPU viewport, document store with undo/redo and autosave, `.hsproj` files. See [Milestones](../products/house-studio/docs/MILESTONES.md).
+- **house-studio: M1 Core modeling done (2026-12-06).** Slice 1, walls, done (2026-12-02): wall tool with snapping, guides and typed lengths; L/T/X joins; move and reshape with joins kept. `@keystone/geometry` exists. Slice 2, doors and windows, done (2026-12-04): a starter library of 7 types, real holes in walls, placement by snapping or typed gaps, and openings that follow their walls. Slice 3, rooms, slabs and levels, done (2026-12-04): rooms traced from the walls that keep their names through edits, floors, slabs and ceilings, and levels to stack storeys. Slice 4, plan view and dimensions, done (2026-12-05): a 2D plan cut at 1.2 m with door swings and window symbols, every tool working in it, plan, 3D or both side by side, and dimensions that stay attached to walls and openings ([ADR 0003](decisions/0003-plan-view-svg-from-plan-model.md)). Close-out, wall types with layers, done (2026-12-05): layered types as document entities with a starter library, layer editing that changes every wall of a type, per-wall variants, exterior sides, hatched layers in the plan and layered faces in 3D ([ADR 0004](decisions/0004-wall-types-in-the-document.md)).
+  Demo run, done (2026-12-06): a 2-storey, 3-bedroom house with 11 named rooms, 10 doors and 16 windows in 7.4 minutes, driven by Claude in the real editor; 118 actions when scripted as an e2e test, so roughly 8 to 12 minutes for a person who knows the tools (not yet timed with one). The run led to three fixes: points on walls snap to round distances with a live readout, a wall drawn across another joins it, and double-clicking a room label renames it ([Milestones](../products/house-studio/docs/MILESTONES.md#demo-run--2026-12-06)).
+- **house-studio: M2 Roofs, stairs, furnishing, materials in progress.** Slice 1, roofs, done (2026-12-06): a roof tool that covers a house's footprint in hip, gable, shed or flat, with pitch, overhang and any edge as a slope or a gable; roofs follow their walls; gable ends are filled in the walls' finishes; roofs show dashed in the plan and can be hidden. Shaped by a weighted straight skeleton in `@keystone/geometry`, with no WASM yet ([ADR 0005](decisions/0005-roofs-from-footprints-by-weighted-skeleton.md)). Slice 2, stairs and slab openings, done (2026-12-07): a stair tool for straight, L and U stairs that climb to the floor above, with risers fitted to the height and warnings past comfortable limits. Each stair cuts its opening in the floor above, in 3D and in the plan. Polygon booleans (Clipper2) and triangulation with holes (earcut) joined `@keystone/geometry`, still with no WASM ([ADR 0006](decisions/0006-stairs-and-slab-openings.md)).
+- **Next action:** M2 slice 3, materials: PBR presets (paint, tile, wood, stone) and per-face assignment. Friction from the M1 demo run left for later is listed in the milestones.
+- Open decisions in [the PRD](../products/house-studio/docs/PRD.md#open-questions) still don't block M1.
+
+## Next
+
+- **house-studio M1 to M3 = MVP.** Draw or import a floor plan, get a 3D house, furnish it, render it, export it. Private beta at the end of M3.
+- **Shared foundation** extracted as it emerges: `@keystone/ui`, `@keystone/engine-3d`, `@keystone/geometry`, `@keystone/file-io`, `@keystone/doc-model`.
+
+## Later
+
+- house-studio M4 (automatic floor-plan recognition, IFC), M5 (presentation and drawings), M6 (cloud and collaboration, public launch).
+- Product #2, picked from [IDEAS.md](IDEAS.md).
+
+## Shared foundation map
+
+Which shared packages each product is expected to use. Add a column per product.
+
+| Package               | Exists | house-studio |
+| --------------------- | ------ | ------------ |
+| `@keystone/ui`        | ✔ M0   | ✔            |
+| `@keystone/engine-3d` | ✔ M0   | ✔            |
+| `@keystone/doc-model` | ✔ M0   | ✔            |
+| `@keystone/geometry`  | ✔ M1   | ✔            |
+| `@keystone/file-io`   | M3     | ✔            |
+| `@keystone/auth`      | M6     | M6           |

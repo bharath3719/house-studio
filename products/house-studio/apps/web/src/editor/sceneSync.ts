@@ -1,0 +1,1059 @@
+import type { EntityChange } from "@keystone/doc-model";
+import type { Viewport } from "@keystone/engine-3d";
+import {
+  extrudePolygon,
+  extrudeRegion,
+  subtractPolygons,
+  triangulate,
+  triangulateRegion,
+  type Region,
+  type Vec2,
+} from "@keystone/geometry";
+import {
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  EdgesGeometry,
+  Float32BufferAttribute,
+  FrontSide,
+  Group,
+  LineBasicMaterial,
+  LineSegments,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  type Material,
+  type Object3D,
+} from "three";
+import { defaultCeilingHeight, levelAbove } from "../domain/levels";
+import { openingModel, type PartMaterial } from "../domain/openingModel";
+import { openingsByHost, openingPlacement, resolveOpenings, type OpeningCut } from "../domain/openings";
+import { openingType } from "../domain/openingTypes";
+import {
+  followFootprint,
+  gableInfillMesh,
+  gableProfile,
+  roofGeometry,
+  roofMesh,
+  wallUnderEdge,
+  type InfillSurface,
+  type RoofGeometry,
+  type RoofParams,
+  type RoofSurface,
+} from "../domain/roofs";
+import { matchRooms, planRooms, type PreviousRoom, type RoomFace } from "../domain/rooms";
+import {
+  stairGeometry,
+  stairMesh,
+  stairRise,
+  type StairGeometry,
+  type StairParams,
+  type StairSurface,
+} from "../domain/stairs";
+import {
+  isBlock,
+  isDimension,
+  isLevel,
+  isOpening,
+  isRoof,
+  isRoom,
+  isStair,
+  isWall,
+  type BlockEntity,
+  type HouseEntity,
+  type LevelEntity,
+  type OpeningEntity,
+  type RoofEntity,
+  type RoomEntity,
+  type StairEntity,
+  type WallEntity,
+  type WallTypeEntity,
+} from "../domain/schema";
+import { buildWallMesh, type WallSurface } from "../domain/wallMesh";
+import { faceMaterials, isWallType, layerBands, type LayerBand } from "../domain/wallTypes";
+import { solveWallGraph, wallOffsets, wallsByLevel, type WallOutline } from "../domain/walls";
+
+const noRaycast = () => {};
+
+/** Frees geometry created for one object (not the shared unit shapes). */
+function disposeOwned(object: Object3D): void {
+  object.traverse((node) => {
+    if (node.userData.owned || node.userData.ownsGeometry) (node as Mesh | LineSegments).geometry.dispose();
+  });
+}
+/** Room floors sit just above the slab and the grid, so neither flickers through. */
+const FLOOR_Z = 2;
+/** Door swings float just above the floor. */
+const SWING_Z = 6;
+/** Ceilings sit just under the slab above, which they would otherwise fight with. */
+const CEILING_GAP = 2;
+/** Gable infill under a gable end with no wall found beneath it, mm. */
+const DEFAULT_INFILL_DEPTH = 200;
+
+/** The document as scene sync reads it. */
+export interface SceneSource {
+  walls(): WallEntity[];
+  /** A wall type by id (the document's, or the starter library's). */
+  wallType(id: string): WallTypeEntity | undefined;
+  openings(): OpeningEntity[];
+  levels(): LevelEntity[];
+  rooms(): RoomEntity[];
+  roofs(): RoofEntity[];
+  stairs(): StairEntity[];
+  blocks(): BlockEntity[];
+}
+
+/** A room as found from the walls right now, for labels and the inspector. */
+export interface RoomInfo extends RoomFace {
+  /** The room this area is, or null while an edit is in progress and it has none yet. */
+  readonly id: string | null;
+  readonly name: string;
+  readonly level: string;
+}
+
+/** A roof as shown: on the footprint it stands over right now (mid-edit too), and its shape there. */
+export interface RoofInfo {
+  readonly params: RoofParams;
+  /** Null if it can't be built as set (an overhang too big, or edges that leave part unreached). */
+  readonly geometry: RoofGeometry | null;
+}
+
+/** A stair as shown: its fields, how far it climbs and its shape (null if it can't be built as set). */
+export interface StairInfo {
+  readonly level: string;
+  readonly params: StairParams;
+  readonly geometry: StairGeometry | null;
+}
+
+/**
+ * A flat, upward-facing (or downward-facing) floor at height z, as a non-indexed mesh: a polygon, less
+ * any openings cut through it (each piece left is triangulated with its holes).
+ */
+function flatGeometry(
+  polygon: readonly Vec2[],
+  z: number,
+  down = false,
+  openings: readonly (readonly Vec2[])[] = [],
+): BufferGeometry {
+  const pieces: { points: readonly Vec2[]; triangles: readonly number[] }[] = openings.length
+    ? subtractPolygons([polygon], openings).map((r) => triangulateRegion(r))
+    : [{ points: polygon, triangles: triangulate(polygon) }];
+  const count = pieces.reduce((n, p) => n + p.triangles.length, 0);
+  const positions = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
+  let v = 0;
+  for (const { points, triangles } of pieces) {
+    for (let t = 0; t < triangles.length; t += 3) {
+      const order = down
+        ? [triangles[t]!, triangles[t + 2]!, triangles[t + 1]!]
+        : [triangles[t]!, triangles[t + 1]!, triangles[t + 2]!];
+      for (const i of order) {
+        positions[v * 3] = points[i]![0];
+        positions[v * 3 + 1] = points[i]![1];
+        positions[v * 3 + 2] = z;
+        normals[v * 3 + 2] = down ? -1 : 1;
+        v++;
+      }
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** A slab: its footprint extruded, less any openings cut through it. */
+function slabMeshes(
+  footprint: readonly Vec2[],
+  bottom: number,
+  top: number,
+  openings: readonly (readonly Vec2[])[],
+) {
+  const regions: Region[] = openings.length
+    ? subtractPolygons([footprint], openings)
+    : [{ outer: footprint, holes: [] }];
+  return regions.map((r) =>
+    openings.length ? extrudeRegion(r, bottom, top) : extrudePolygon(r.outer, bottom, top),
+  );
+}
+
+/** Unit cube with its base on z = 0, scaled per block. Shared by every block. */
+export function createUnitBlockGeometry(): BoxGeometry {
+  return new BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
+}
+
+/** Mesh data split into runs by surface, as the domain builds it. */
+interface SurfaceMeshData<S extends string> {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly groups: readonly { readonly surface: S; readonly start: number; readonly count: number }[];
+}
+
+/**
+ * Keeps viewport objects in step with the document. Geometry is derived from entities and
+ * never edited directly.
+ *
+ * Blocks are independent, so each change touches only its own object. Walls depend on their
+ * neighbours (joins) and their openings, so any wall, opening, room, roof, stair or level change
+ * re-solves every level's outlines, decides which openings can be cut, traces the rooms, lays out the
+ * stairs, places the roofs, and rebuilds just the objects whose inputs changed. Stairs cut openings in
+ * the slab and room floors of the level above and the ceilings of their own level. Everything stands at
+ * its level's elevation; levels can be hidden, and roofs hidden on their own.
+ *
+ * Room floors are pickable viewport objects under the room's id. Slabs and ceilings are not:
+ * they live in one group per level beside the entities.
+ */
+export class SceneSync {
+  private readonly unitBox = createUnitBlockGeometry();
+  private readonly unitEdges = new EdgesGeometry(this.unitBox);
+  /** Centred unit cube, scaled per opening part. */
+  private readonly unitCube = new BoxGeometry(1, 1, 1);
+  private readonly unitCubeEdges = new EdgesGeometry(this.unitCube);
+  private readonly edgeMaterial = new LineBasicMaterial({
+    color: "#2a303b",
+    transparent: true,
+    opacity: 0.32,
+  });
+  private readonly materials = new Map<string, MeshStandardMaterial>();
+  /** Wall materials by colour and finish, shared by every wall that shows them. */
+  private readonly wallMaterials = new Map<string, MeshStandardMaterial>();
+  private readonly partMaterials: Record<PartMaterial, Material> = {
+    doorFrame: new MeshStandardMaterial({ color: "#f6f4ef", roughness: 0.6, metalness: 0 }),
+    windowFrame: new MeshStandardMaterial({ color: "#454b54", roughness: 0.55, metalness: 0.1 }),
+    leaf: new MeshStandardMaterial({ color: "#c09a6b", roughness: 0.7, metalness: 0 }),
+    glass: new MeshStandardMaterial({
+      color: "#a9cbe0",
+      roughness: 0.05,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.3,
+      depthWrite: false,
+    }),
+    handle: new MeshStandardMaterial({ color: "#9aa0a8", roughness: 0.35, metalness: 0.8 }),
+  };
+  private readonly conflictMaterial = new MeshBasicMaterial({
+    color: "#e5484d",
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  });
+  private readonly conflictEdgeMaterial = new LineBasicMaterial({ color: "#e5484d" });
+  private readonly swingMaterial = new LineBasicMaterial({
+    color: "#59606b",
+    transparent: true,
+    opacity: 0.6,
+  });
+  /** Roof covering, the soffit underneath, and the fascias and verges around its edge. */
+  private readonly roofMaterials: Record<RoofSurface, MeshStandardMaterial> = {
+    top: new MeshStandardMaterial({ color: "#8c5a46", roughness: 0.85, metalness: 0 }),
+    under: new MeshStandardMaterial({ color: "#e9e4da", roughness: 0.9, metalness: 0 }),
+    edge: new MeshStandardMaterial({ color: "#f3f1ec", roughness: 0.7, metalness: 0 }),
+  };
+  /** Stair treads and landing tops, and the rest of a stair's body. */
+  private readonly stairMaterials: Record<StairSurface, MeshStandardMaterial> = {
+    tread: new MeshStandardMaterial({ color: "#b48a5f", roughness: 0.7, metalness: 0 }),
+    body: new MeshStandardMaterial({ color: "#ebe7df", roughness: 0.9, metalness: 0 }),
+  };
+  /** Room floors, including ones traced mid-edit that have no room yet. */
+  private readonly floorMaterial = new MeshStandardMaterial({
+    color: "#e3dccf",
+    roughness: 0.9,
+    metalness: 0,
+  });
+  /** Slab bottom, top and edges. */
+  private readonly slabMaterials = [
+    new MeshStandardMaterial({ color: "#b9b2a6", roughness: 0.95, metalness: 0 }),
+    new MeshStandardMaterial({ color: "#d3ccc0", roughness: 0.95, metalness: 0 }),
+    new MeshStandardMaterial({ color: "#a39c90", roughness: 0.95, metalness: 0 }),
+  ];
+  /** Ceilings face down only, so they hide nothing when looking in from above. */
+  private readonly ceilingMaterial = new MeshStandardMaterial({
+    color: "#f7f5f0",
+    roughness: 0.95,
+    metalness: 0,
+    side: FrontSide,
+  });
+  /** Last built inputs per wall, opening, room floor and roof, to skip rebuilding unchanged ones. */
+  private readonly wallKeys = new Map<string, string>();
+  private readonly openingKeys = new Map<string, string>();
+  private readonly floorKeys = new Map<string, string>();
+  private readonly roofKeys = new Map<string, string>();
+  private readonly stairKeys = new Map<string, string>();
+  /** Slabs, ceilings and not-yet-named floors, one group per level. */
+  private readonly levelGroups = new Map<string, { group: Group; key: string }>();
+  /** The level each object stands on, for hiding levels. */
+  private readonly objectLevels = new Map<string, string>();
+  /** What each room enclosed when last seen, to follow rooms through an edit in progress. */
+  private readonly roomMemory = new Map<string, PreviousRoom>();
+  private conflictIds = new Set<string>();
+  private roomInfos: RoomInfo[] = [];
+  private outlineMap: ReadonlyMap<string, WallOutline> = new Map();
+  private cutMap: ReadonlyMap<string, OpeningCut> = new Map();
+  private footprintMap: ReadonlyMap<string, Vec2[][]> = new Map();
+  private roofMap: ReadonlyMap<string, RoofInfo> = new Map();
+  private stairMap: ReadonlyMap<string, StairInfo> = new Map();
+  private visible: (levelId: string) => boolean = () => true;
+  private roofsShown = true;
+
+  constructor(
+    private readonly viewport: Viewport,
+    private readonly source: SceneSource,
+  ) {}
+
+  /** Openings that don't fit in their wall as placed, so aren't cut. */
+  get conflicts(): ReadonlySet<string> {
+    return this.conflictIds;
+  }
+
+  /** The rooms the walls enclose right now, on every level. */
+  get rooms(): readonly RoomInfo[] {
+    return this.roomInfos;
+  }
+
+  /** Every wall's solved outline as the walls stand now. */
+  get outlines(): ReadonlyMap<string, WallOutline> {
+    return this.outlineMap;
+  }
+
+  /** The holes cut for openings that fit, by opening id. */
+  get cuts(): ReadonlyMap<string, OpeningCut> {
+    return this.cutMap;
+  }
+
+  /** Every roof as shown now, by id. */
+  get roofs(): ReadonlyMap<string, RoofInfo> {
+    return this.roofMap;
+  }
+
+  /** Every stair as shown now, by id. */
+  get stairs(): ReadonlyMap<string, StairInfo> {
+    return this.stairMap;
+  }
+
+  /** Outlines of each group of joined walls enclosing rooms on a level: where slabs and roofs go. */
+  footprints(levelId: string): readonly Vec2[][] {
+    return this.footprintMap.get(levelId) ?? [];
+  }
+
+  /** Shows only the levels the predicate accepts. */
+  setVisibleLevels(visible: (levelId: string) => boolean): void {
+    this.visible = visible;
+    this.applyVisibility();
+  }
+
+  /** Shows or hides every roof, to see into the rooms under them. */
+  setRoofsShown(shown: boolean): void {
+    this.roofsShown = shown;
+    this.applyVisibility();
+  }
+
+  apply(changes: readonly EntityChange<HouseEntity>[]): void {
+    let modelChanged = false;
+    let levelsChanged = false;
+    for (const { id, before, after } of changes) {
+      if (isLevel(before) || isLevel(after)) levelsChanged = true;
+      else if (isWallType(before) || isWallType(after)) modelChanged = true;
+      else if (isWall(before) || isWall(after) || isOpening(before) || isOpening(after)) modelChanged = true;
+      else if (isRoom(before) || isRoom(after)) modelChanged = true;
+      else if (isRoof(before) || isRoof(after)) modelChanged = true;
+      else if (isStair(before) || isStair(after)) modelChanged = true;
+      else if (isDimension(before) || isDimension(after))
+        continue; // drawn as overlays
+      else if (isBlock(after)) this.upsertBlock(after);
+      else if (!after) this.removeBlock(id);
+    }
+    if (levelsChanged) for (const block of this.source.blocks()) this.upsertBlock(block);
+    if (modelChanged || levelsChanged) this.syncModel();
+  }
+
+  private elevationOf(levelId: string): number {
+    return this.source.levels().find((l) => l.id === levelId)?.elevation ?? 0;
+  }
+
+  private applyVisibility(): void {
+    for (const [id, level] of this.objectLevels) {
+      const object = this.viewport.get(id);
+      if (object) object.visible = this.visible(level) && (this.roofsShown || !this.roofKeys.has(id));
+    }
+    for (const [level, { group }] of this.levelGroups) group.visible = this.visible(level);
+    this.viewport.requestRender();
+  }
+
+  // ── Blocks ────────────────────────────────────────────────────
+
+  private upsertBlock(block: BlockEntity): void {
+    let mesh = this.viewport.get(block.id) as Mesh | undefined;
+    if (!mesh) {
+      const material = new MeshStandardMaterial({ color: block.color, roughness: 0.88, metalness: 0 });
+      mesh = new Mesh(this.unitBox, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.add(this.helperLines(this.unitEdges, this.edgeMaterial));
+      this.materials.set(block.id, material);
+      this.viewport.add(block.id, mesh);
+    }
+    const [x, y, z] = block.position;
+    mesh.position.set(x, y, z + this.elevationOf(block.level));
+    mesh.scale.set(...block.size);
+    this.objectLevels.set(block.id, block.level);
+    mesh.visible = this.visible(block.level);
+    mesh.rotation.set(0, 0, block.rotation);
+    this.materials.get(block.id)?.color.set(block.color);
+    this.viewport.requestRender();
+  }
+
+  private removeBlock(id: string): void {
+    if (!this.materials.has(id)) return;
+    this.objectLevels.delete(id);
+    this.viewport.remove(id);
+    this.materials.get(id)?.dispose();
+    this.materials.delete(id);
+  }
+
+  // ── Walls and openings ────────────────────────────────────────
+
+  private syncModel(): void {
+    const walls = this.source.walls();
+    const openings = this.source.openings();
+    const levels = this.source.levels();
+    const elevations = new Map(levels.map((l) => [l.id, l.elevation]));
+    const outlines = new Map<string, WallOutline>();
+    const plans = new Map<string, RoomFace[]>();
+    const footprints = new Map<string, Vec2[][]>();
+    for (const [level, list] of wallsByLevel(walls)) {
+      const graph = solveWallGraph(list);
+      graph.outlines.forEach((outline, id) => outlines.set(id, outline));
+      const plan = planRooms(list, graph);
+      plans.set(level, plan.rooms);
+      footprints.set(level, plan.footprints);
+    }
+    const byHost = openingsByHost(openings);
+    const cuts = new Map<string, OpeningCut>();
+    const conflicts = new Set<string>();
+    const present = new Set<string>();
+
+    for (const wall of walls) {
+      present.add(wall.id);
+      this.objectLevels.set(wall.id, wall.level);
+      const elevation = elevations.get(wall.level) ?? 0;
+      const existing = this.viewport.get(wall.id);
+      if (existing) existing.position.z = elevation;
+      const outline = outlines.get(wall.id);
+      const hosted = byHost.get(wall.id) ?? [];
+      const resolved = outline
+        ? resolveOpenings(wall, outline, hosted)
+        : { cuts: [], conflicts: hosted.map((o) => o.id) };
+      resolved.cuts.forEach((c) => cuts.set(c.id, c));
+      resolved.conflicts.forEach((id) => conflicts.add(id));
+      const type = this.source.wallType(wall.typeId);
+      const key = outline
+        ? [
+            wall.start,
+            wall.end,
+            wall.thickness,
+            wall.justify,
+            wall.height,
+            wall.flipped,
+            JSON.stringify(type?.layers ?? null),
+            outline.polygon.flat(),
+            outline.startJoint,
+            outline.endJoint,
+            resolved.cuts.map((c) => [c.u0, c.u1, c.z0, c.z1]),
+          ].join("|")
+        : "";
+      if (this.wallKeys.get(wall.id) === key) continue;
+      this.wallKeys.set(wall.id, key);
+      if (!outline) {
+        // Too short to have a body (e.g. a wall being drawn that hasn't left its start yet).
+        this.disposeObject(wall.id);
+        continue;
+      }
+      const bands = layerBands(wall, wallOffsets(wall), type);
+      const mesh = buildWallMesh(wall, outline, resolved.cuts, bands);
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+      geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
+      const faces = faceMaterials(wall, type);
+      const materials: Material[] = [];
+      for (const group of mesh.groups) {
+        const material = this.wallSurfaceMaterial(group.surface, faces, bands);
+        let index = materials.indexOf(material);
+        if (index < 0) index = materials.push(material) - 1;
+        geometry.addGroup(group.start, group.count, index);
+      }
+      geometry.computeBoundingSphere();
+      this.setWallGeometry(wall.id, geometry, materials);
+      this.viewport.get(wall.id)!.position.z = elevation;
+    }
+    for (const id of [...this.wallKeys.keys()]) {
+      if (present.has(id)) continue;
+      this.wallKeys.delete(id);
+      this.objectLevels.delete(id);
+      this.disposeObject(id);
+    }
+
+    const wallsById = new Map(walls.map((w) => [w.id, w]));
+    const openingIds = new Set<string>();
+    for (const opening of openings) {
+      openingIds.add(opening.id);
+      const host = wallsById.get(opening.host);
+      const cut = cuts.get(opening.id);
+      if (host) this.objectLevels.set(opening.id, host.level);
+      const elevation = host ? (elevations.get(host.level) ?? 0) : 0;
+      const key = host
+        ? [
+            host.start,
+            host.end,
+            host.thickness,
+            host.justify,
+            opening.typeId,
+            opening.offset,
+            opening.width,
+            opening.height,
+            opening.sill,
+            opening.hinge,
+            opening.side,
+            elevation,
+            cut ? [cut.u0, cut.u1, cut.z0, cut.z1] : "conflict",
+          ].join("|")
+        : "";
+      if (this.openingKeys.get(opening.id) === key) continue;
+      this.openingKeys.set(opening.id, key);
+      if (!host) {
+        this.disposeObject(opening.id);
+        continue;
+      }
+      // Rebuild in place so selection and hover highlights carry over.
+      const existing = this.viewport.get(opening.id) as Group | undefined;
+      const group = existing ?? new Group();
+      for (const child of [...group.children]) {
+        disposeOwned(child);
+        group.remove(child);
+      }
+      this.buildOpening(group, opening, host, cut);
+      group.position.z += elevation;
+      if (existing) this.viewport.refresh(opening.id);
+      else this.viewport.add(opening.id, group);
+    }
+    for (const id of [...this.openingKeys.keys()]) {
+      if (openingIds.has(id)) continue;
+      this.openingKeys.delete(id);
+      this.objectLevels.delete(id);
+      this.disposeObject(id);
+    }
+
+    this.conflictIds = conflicts;
+    this.outlineMap = outlines;
+    this.cutMap = cuts;
+    this.footprintMap = footprints;
+    const stairs = this.syncStairs(levels, elevations);
+    // Each stair cuts the floor of the level above it, and the ceilings of the rooms it rises from.
+    const floorOpenings = new Map<string, Vec2[][]>();
+    const ceilingOpenings = new Map<string, Vec2[][]>();
+    const push = (map: Map<string, Vec2[][]>, level: string, outline: readonly Vec2[]) => {
+      const list = map.get(level);
+      if (list) list.push([...outline]);
+      else map.set(level, [[...outline]]);
+    };
+    for (const info of stairs.values()) {
+      if (!info.geometry) continue;
+      push(ceilingOpenings, info.level, info.geometry.outline);
+      const above = levelAbove(levels, info.level);
+      if (above) push(floorOpenings, above.id, info.geometry.outline);
+    }
+    this.syncRooms(levels, plans, footprints, floorOpenings, ceilingOpenings);
+    this.syncRoofs(walls, elevations, footprints);
+    this.applyVisibility();
+  }
+
+  /**
+   * Matches traced areas to rooms, then builds floors, ceilings and slabs per level, with the openings
+   * stairs cut in each level's floor and in its rooms' ceilings.
+   */
+  private syncRooms(
+    levels: readonly LevelEntity[],
+    plans: ReadonlyMap<string, RoomFace[]>,
+    footprints: ReadonlyMap<string, Vec2[][]>,
+    floorOpenings: ReadonlyMap<string, Vec2[][]>,
+    ceilingOpenings: ReadonlyMap<string, Vec2[][]>,
+  ): void {
+    const rooms = this.source.rooms();
+    const infos: RoomInfo[] = [];
+    const floors = new Set<string>();
+    for (const level of levels) {
+      const faces = plans.get(level.id) ?? [];
+      const onLevel = rooms.filter((r) => r.level === level.id);
+      const match = matchRooms(faces, onLevel, (id) => this.roomMemory.get(id));
+      const loose: RoomFace[] = [];
+      const ceilings: { polygon: Vec2[]; height: number }[] = [];
+      const openings = floorOpenings.get(level.id) ?? [];
+      faces.forEach((face, f) => {
+        const room = onLevel.find((r) => r.id === match.byFace[f]);
+        infos.push({ ...face, id: room?.id ?? null, name: room?.name ?? "Room", level: level.id });
+        ceilings.push({
+          polygon: face.polygon,
+          height: room?.ceilingHeight ?? defaultCeilingHeight(levels, level.id),
+        });
+        if (!room) {
+          loose.push(face);
+          return;
+        }
+        this.roomMemory.set(room.id, { sides: face.sides, area: face.area });
+        floors.add(room.id);
+        this.objectLevels.set(room.id, level.id);
+        const key = [level.elevation, face.polygon.flat(), JSON.stringify(openings)].join("|");
+        if (this.floorKeys.get(room.id) === key) return;
+        this.floorKeys.set(room.id, key);
+        this.setFloor(room.id, flatGeometry(face.polygon, level.elevation + FLOOR_Z, false, openings));
+      });
+      this.syncLevelGroup(
+        level,
+        footprints.get(level.id) ?? [],
+        loose,
+        ceilings,
+        openings,
+        ceilingOpenings.get(level.id) ?? [],
+      );
+    }
+    for (const id of [...this.floorKeys.keys()]) {
+      if (floors.has(id)) continue;
+      this.floorKeys.delete(id);
+      this.objectLevels.delete(id);
+      this.disposeObject(id);
+    }
+    for (const id of [...this.roomMemory.keys()])
+      if (!rooms.some((r) => r.id === id)) this.roomMemory.delete(id);
+    for (const [id, entry] of [...this.levelGroups]) {
+      if (levels.some((l) => l.id === id)) continue;
+      this.clearGroup(entry.group);
+      this.viewport.modelRoot.remove(entry.group);
+      this.levelGroups.delete(id);
+    }
+    this.roomInfos = infos;
+  }
+
+  /**
+   * Rebuilds a level's slabs, ceilings and unnamed floors when any of them changed. `openings` are cut
+   * through its slabs and floors (stairs coming up from below), `ceilingOpenings` through its ceilings
+   * (stairs going up from it).
+   */
+  private syncLevelGroup(
+    level: LevelEntity,
+    footprints: readonly Vec2[][],
+    loose: readonly RoomFace[],
+    ceilings: readonly { polygon: Vec2[]; height: number }[],
+    openings: readonly Vec2[][],
+    ceilingOpenings: readonly Vec2[][],
+  ): void {
+    const key = JSON.stringify([
+      level.elevation,
+      level.slabThickness,
+      footprints,
+      loose.map((f) => f.polygon),
+      ceilings,
+      openings,
+      ceilingOpenings,
+    ]);
+    let entry = this.levelGroups.get(level.id);
+    if (entry?.key === key) return;
+    if (!entry) {
+      entry = { group: new Group(), key };
+      entry.group.name = `level:${level.id}`;
+      this.viewport.modelRoot.add(entry.group);
+      this.levelGroups.set(level.id, entry);
+    }
+    entry.key = key;
+    const { group } = entry;
+    this.clearGroup(group);
+    if (level.slabThickness > 0) {
+      const slabs = footprints.flatMap((footprint) =>
+        slabMeshes(footprint, level.elevation - level.slabThickness, level.elevation, openings),
+      );
+      for (const prism of slabs) {
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new BufferAttribute(prism.positions, 3));
+        geometry.setAttribute("normal", new BufferAttribute(prism.normals, 3));
+        geometry.addGroup(prism.groups.bottom[0], prism.groups.bottom[1], 0);
+        geometry.addGroup(prism.groups.top[0], prism.groups.top[1], 1);
+        geometry.addGroup(prism.groups.sides[0], prism.groups.sides[1], 2);
+        geometry.computeBoundingSphere();
+        const slab = new Mesh(geometry, this.slabMaterials);
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        slab.add(this.helperLines(new EdgesGeometry(geometry), this.edgeMaterial));
+        group.add(slab);
+      }
+    }
+    for (const face of loose) {
+      const floor = new Mesh(
+        flatGeometry(face.polygon, level.elevation + FLOOR_Z, false, openings),
+        this.floorMaterial,
+      );
+      floor.receiveShadow = true;
+      group.add(floor);
+    }
+    for (const { polygon, height } of ceilings) {
+      group.add(
+        new Mesh(
+          flatGeometry(polygon, level.elevation + height - CEILING_GAP, true, ceilingOpenings),
+          this.ceilingMaterial,
+        ),
+      );
+    }
+    group.traverse((node) => {
+      node.raycast = noRaycast;
+      node.userData.helper = true;
+    });
+    group.visible = this.visible(level.id);
+    this.viewport.requestRender();
+  }
+
+  private clearGroup(group: Group): void {
+    group.traverse((node) => {
+      if (node !== group) (node as Mesh).geometry?.dispose();
+    });
+    group.clear();
+  }
+
+  private setFloor(id: string, geometry: BufferGeometry): void {
+    const existing = this.viewport.get(id) as Mesh | undefined;
+    if (existing) {
+      existing.geometry.dispose();
+      existing.geometry = geometry;
+      this.viewport.refresh(id);
+      return;
+    }
+    const mesh = new Mesh(geometry, this.floorMaterial);
+    mesh.receiveShadow = true;
+    mesh.userData.ownsGeometry = true;
+    this.viewport.add(id, mesh);
+  }
+
+  // ── Stairs ────────────────────────────────────────────────────
+
+  /** Lays out every stair for the height its level climbs and rebuilds the ones that changed. */
+  private syncStairs(
+    levels: readonly LevelEntity[],
+    elevations: ReadonlyMap<string, number>,
+  ): Map<string, StairInfo> {
+    const infos = new Map<string, StairInfo>();
+    for (const stair of this.source.stairs()) {
+      this.objectLevels.set(stair.id, stair.level);
+      const params: StairParams = {
+        shape: stair.shape,
+        start: stair.start,
+        angle: stair.angle,
+        side: stair.side,
+        width: stair.width,
+        risers: stair.risers,
+        going: stair.going,
+        split: stair.split,
+        gap: stair.gap,
+        rise: stairRise(levels, stair.level),
+      };
+      const geometry = stairGeometry(params);
+      infos.set(stair.id, { level: stair.level, params, geometry });
+      const elevation = elevations.get(stair.level) ?? 0;
+      const existing = this.viewport.get(stair.id) as Group | undefined;
+      if (existing) existing.position.z = elevation;
+      const key = JSON.stringify(params);
+      if (this.stairKeys.get(stair.id) === key) continue;
+      this.stairKeys.set(stair.id, key);
+      // Rebuild in place so selection and hover highlights carry over.
+      const group = existing ?? new Group();
+      for (const child of [...group.children]) {
+        disposeOwned(child);
+        group.remove(child);
+      }
+      if (geometry)
+        group.add(this.surfaceMesh(stairMesh(geometry), (surface) => this.stairMaterials[surface]));
+      group.position.z = elevation;
+      if (existing) this.viewport.refresh(stair.id);
+      else this.viewport.add(stair.id, group);
+    }
+    for (const id of [...this.stairKeys.keys()]) {
+      if (infos.has(id)) continue;
+      this.stairKeys.delete(id);
+      this.objectLevels.delete(id);
+      this.disposeObject(id);
+    }
+    this.stairMap = infos;
+    return infos;
+  }
+
+  // ── Roofs ─────────────────────────────────────────────────────
+
+  /**
+   * Builds each roof on the footprint it stands over now, so it follows walls being dragged before
+   * the edit commits (the editor's commit hook then stores the new outline), with each gable end
+   * filled down to the wall plate, as deep as the wall under it and in its finishes.
+   */
+  private syncRoofs(
+    walls: readonly WallEntity[],
+    elevations: ReadonlyMap<string, number>,
+    footprints: ReadonlyMap<string, Vec2[][]>,
+  ): void {
+    const infos = new Map<string, RoofInfo>();
+    const present = new Set<string>();
+    for (const roof of this.source.roofs()) {
+      present.add(roof.id);
+      this.objectLevels.set(roof.id, roof.level);
+      const elevation = elevations.get(roof.level) ?? 0;
+      const placed = followFootprint(roof, footprints.get(roof.level) ?? []);
+      const params: RoofParams = {
+        outline: placed?.outline ?? roof.outline,
+        edges: placed?.edges ?? roof.edges,
+        pitch: roof.pitch,
+        overhang: roof.overhang,
+        thickness: roof.thickness,
+        baseHeight: roof.baseHeight,
+      };
+      const geometry = roofGeometry(params);
+      infos.set(roof.id, { params, geometry });
+      const onLevel = walls.filter((w) => w.level === roof.level);
+      const infills = geometry
+        ? params.edges.flatMap((kind, edge) => {
+            if (kind !== "gable") return [];
+            const profile = gableProfile(params, geometry, edge);
+            if (!profile) return [];
+            const under = wallUnderEdge(params.outline, edge, onLevel);
+            const faces = under ? faceMaterials(under.wall, this.source.wallType(under.wall.typeId)) : null;
+            const inner = under?.side === "left" ? "right" : "left";
+            return [
+              {
+                edge,
+                profile,
+                depth: under?.wall.thickness ?? DEFAULT_INFILL_DEPTH,
+                outside: faces && under ? faces[under.side].color : "#d9d3c7",
+                inside: faces ? faces[inner].color : "#ece8df",
+              },
+            ];
+          })
+        : [];
+      const key = JSON.stringify([params, infills]);
+      const existing = this.viewport.get(roof.id) as Group | undefined;
+      if (existing) existing.position.z = elevation;
+      if (this.roofKeys.get(roof.id) === key) continue;
+      this.roofKeys.set(roof.id, key);
+      // Rebuild in place so selection and hover highlights carry over.
+      const group = existing ?? new Group();
+      for (const child of [...group.children]) {
+        disposeOwned(child);
+        group.remove(child);
+      }
+      if (geometry) {
+        group.add(this.surfaceMesh(roofMesh(geometry), (surface) => this.roofMaterials[surface]));
+        for (const infill of infills) {
+          const panel = gableInfillMesh(params, infill.edge, infill.profile, infill.depth);
+          group.add(
+            this.surfaceMesh(panel, (surface: InfillSurface) =>
+              this.colorMaterial(surface === "inside" ? infill.inside : infill.outside),
+            ),
+          );
+        }
+      }
+      group.position.z = elevation;
+      if (existing) this.viewport.refresh(roof.id);
+      else this.viewport.add(roof.id, group);
+    }
+    for (const id of [...this.roofKeys.keys()]) {
+      if (present.has(id)) continue;
+      this.roofKeys.delete(id);
+      this.objectLevels.delete(id);
+      this.disposeObject(id);
+    }
+    this.roofMap = infos;
+  }
+
+  /** A mesh owning its geometry, one material per surface run, with outline edges. */
+  private surfaceMesh<S extends string>(data: SurfaceMeshData<S>, material: (surface: S) => Material): Mesh {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(data.positions, 3));
+    geometry.setAttribute("normal", new BufferAttribute(data.normals, 3));
+    const materials: Material[] = [];
+    for (const group of data.groups) {
+      const m = material(group.surface);
+      let index = materials.indexOf(m);
+      if (index < 0) index = materials.push(m) - 1;
+      geometry.addGroup(group.start, group.count, index);
+    }
+    geometry.computeBoundingSphere();
+    const mesh = new Mesh(geometry, materials);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.owned = true;
+    const edges = this.helperLines(new EdgesGeometry(geometry, 20), this.edgeMaterial);
+    edges.userData.owned = true;
+    mesh.add(edges);
+    return mesh;
+  }
+
+  /** A plain matte finish by colour, shared with walls showing the same one. */
+  private colorMaterial(color: string): MeshStandardMaterial {
+    const key = `${color}|0.92`;
+    let material = this.wallMaterials.get(key);
+    if (!material) {
+      material = new MeshStandardMaterial({ color, roughness: 0.92, metalness: 0 });
+      this.wallMaterials.set(key, material);
+    }
+    return material;
+  }
+
+  /** Frame, leaves, glass and swing for an opening that's cut; a red stand-in for one that doesn't fit. */
+  private buildOpening(
+    group: Group,
+    opening: OpeningEntity,
+    host: WallEntity,
+    cut: OpeningCut | undefined,
+  ): void {
+    if (!cut) {
+      const { point, angle } = openingPlacement(host, opening.offset);
+      group.position.set(point[0], point[1], opening.sill);
+      group.rotation.z = angle;
+      const mesh = new Mesh(this.unitCube, this.conflictMaterial);
+      mesh.position.set(0, 0, opening.height / 2);
+      mesh.scale.set(opening.width, host.thickness + 40, opening.height);
+      mesh.add(this.helperLines(this.unitCubeEdges, this.conflictEdgeMaterial));
+      group.add(mesh);
+      return;
+    }
+    const { point, angle } = openingPlacement(host, (cut.u0 + cut.u1) / 2);
+    group.position.set(point[0], point[1], cut.z0);
+    group.rotation.z = angle;
+    const model = openingModel(openingType(opening.typeId), {
+      width: cut.u1 - cut.u0,
+      height: cut.z1 - cut.z0,
+      depth: host.thickness,
+      hinge: opening.hinge,
+      side: opening.side,
+    });
+    for (const part of model.parts) {
+      const mesh = new Mesh(this.unitCube, this.partMaterials[part.material]);
+      mesh.position.set(...part.center);
+      mesh.scale.set(...part.size);
+      const glass = part.material === "glass";
+      mesh.castShadow = !glass;
+      mesh.receiveShadow = !glass;
+      if (!glass) mesh.add(this.helperLines(this.unitCubeEdges, this.edgeMaterial));
+      group.add(mesh);
+    }
+    if (model.swings.length) {
+      const points: number[] = [];
+      for (const line of model.swings) {
+        for (let k = 0; k + 1 < line.length; k++) {
+          points.push(line[k]![0], line[k]![1], SWING_Z, line[k + 1]![0], line[k + 1]![1], SWING_Z);
+        }
+      }
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new Float32BufferAttribute(points, 3));
+      const swings = this.helperLines(geometry, this.swingMaterial);
+      swings.userData.owned = true;
+      group.add(swings);
+    }
+  }
+
+  /**
+   * The material for one surface of a wall: each long face shows the material on that side, the
+   * top shows each layer darker (like a section cut), and ends and reveals show each layer.
+   */
+  private wallSurfaceMaterial(
+    surface: WallSurface,
+    faces: ReturnType<typeof faceMaterials>,
+    bands: readonly LayerBand[],
+  ): MeshStandardMaterial {
+    const [color, roughness] =
+      surface.kind === "face"
+        ? [faces[surface.side].color, 0.92]
+        : surface.kind === "cut"
+          ? [bands[surface.band]!.material.cut, 0.95]
+          : [bands[surface.band]!.material.color, 0.92];
+    const key = `${color}|${roughness}`;
+    let material = this.wallMaterials.get(key);
+    if (!material) {
+      material = new MeshStandardMaterial({ color, roughness, metalness: 0 });
+      this.wallMaterials.set(key, material);
+    }
+    return material;
+  }
+
+  private setWallGeometry(id: string, geometry: BufferGeometry, materials: Material[]): void {
+    const existing = this.viewport.get(id) as Mesh | undefined;
+    const edges = this.helperLines(new EdgesGeometry(geometry), this.edgeMaterial);
+    edges.userData.owned = true;
+    if (existing) {
+      existing.geometry.dispose();
+      existing.geometry = geometry;
+      existing.material = materials;
+      for (const child of [...existing.children]) {
+        if (child.userData.owned) {
+          (child as LineSegments).geometry.dispose();
+          existing.remove(child);
+        }
+      }
+      existing.add(edges);
+      this.viewport.refresh(id);
+      return;
+    }
+    const mesh = new Mesh(geometry, materials);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.ownsGeometry = true;
+    mesh.add(edges);
+    this.viewport.add(id, mesh);
+  }
+
+  /** Non-pickable lines that highlights ignore. Lines marked `owned` have their own geometry to dispose. */
+  private helperLines(geometry: BufferGeometry, material: LineBasicMaterial): LineSegments {
+    const lines = new LineSegments(geometry, material);
+    lines.userData.helper = true;
+    lines.raycast = noRaycast;
+    return lines;
+  }
+
+  /** Removes a wall's, opening's, roof's or stair's object and frees the geometry it owns. */
+  private disposeObject(id: string): void {
+    const object = this.viewport.get(id);
+    if (!object) return;
+    this.viewport.remove(id);
+    disposeOwned(object);
+  }
+
+  dispose(): void {
+    for (const id of [...this.materials.keys()]) this.removeBlock(id);
+    for (const id of [
+      ...this.wallKeys.keys(),
+      ...this.openingKeys.keys(),
+      ...this.floorKeys.keys(),
+      ...this.roofKeys.keys(),
+      ...this.stairKeys.keys(),
+    ])
+      this.disposeObject(id);
+    this.wallKeys.clear();
+    this.openingKeys.clear();
+    this.floorKeys.clear();
+    this.roofKeys.clear();
+    this.stairKeys.clear();
+    for (const { group } of this.levelGroups.values()) {
+      this.clearGroup(group);
+      this.viewport.modelRoot.remove(group);
+    }
+    this.levelGroups.clear();
+    this.floorMaterial.dispose();
+    this.ceilingMaterial.dispose();
+    for (const material of this.slabMaterials) material.dispose();
+    for (const material of Object.values(this.roofMaterials)) material.dispose();
+    for (const material of Object.values(this.stairMaterials)) material.dispose();
+    this.unitBox.dispose();
+    this.unitEdges.dispose();
+    this.unitCube.dispose();
+    this.unitCubeEdges.dispose();
+    this.edgeMaterial.dispose();
+    this.conflictMaterial.dispose();
+    this.conflictEdgeMaterial.dispose();
+    this.swingMaterial.dispose();
+    for (const material of this.wallMaterials.values()) material.dispose();
+    this.wallMaterials.clear();
+    for (const material of Object.values(this.partMaterials)) material.dispose();
+  }
+}

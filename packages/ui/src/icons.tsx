@@ -1,0 +1,58 @@
+const paths = {
+  logo: "M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6",
+  cursor: "M5 3.5 19.5 10l-6.3 2.2L11 18.5z",
+  wall: "M3 5.5h18v13H3zM3 9.8h18M3 14.2h18M8 5.5v4.3M15 5.5v4.3M11.5 9.8v4.4M6 14.2v4.3M17 14.2v4.3",
+  cube: "M12 2.8 3.8 7.3v9.4l8.2 4.5 8.2-4.5V7.3zM3.8 7.3 12 11.8l8.2-4.5M12 11.8v9.4",
+  door: "M3.5 20.5h17M6.5 20.5v-17h11v17M14.3 12.2h.4",
+  window: "M4.5 4.5h15v15h-15zM12 4.5v15M4.5 12h15",
+  undo: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+  redo: "m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
+  save: "M5 3.5h11l3.5 3.5v13.5H5zM8 3.5V9h7.5V3.5M8 20.5v-6.5h8v6.5",
+  open: "M3.5 7a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
+  newFile: "M14 3.5H6.5a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V8zM14 3.5V8h4.5M12 11v6M9 14h6",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13.5h10L18 7M9 7V4h6v3",
+  gauge: "M4.5 17.5a7.5 7.5 0 1 1 15 0M12 17.5l3.5-5.5",
+  frame: "M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4",
+  plus: "M12 5v14M5 12h14",
+  layers: "M12 3.5 3 8l9 4.5L21 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5",
+  eye: "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z",
+  dimension: "M4 7.5v10M20 7.5v10M4 14h16M2.5 15.5l3-3M18.5 15.5l3-3",
+  arrowUp: "M12 19V5M6.5 10.5 12 5l5.5 5.5",
+  arrowDown: "M12 5v14M6.5 13.5 12 19l5.5-5.5",
+  close: "M6 6l12 12M18 6 6 18",
+  copy: "M8.5 8.5h11v11h-11zM15.5 8.5V4.5h-11v11h4",
+  flip: "M12 3.5v17M8.5 7 4 12l4.5 5M15.5 7l4.5 5-4.5 5",
+  roof: "M2.5 13.5 12 5.5l9.5 8M5 16.5l7-5.9 7 5.9M2.5 13.5 5 16.5M21.5 13.5 19 16.5",
+  rotate: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5V9H15",
+  stair: "M3.5 20.5h4v-4h4v-4h4v-4h5M3.5 20.5V17M20.5 8.5V4",
+} as const;
+
+export type IconName = keyof typeof paths;
+
+export interface IconProps {
+  name: IconName;
+  size?: number;
+  /** Accessible label. Omit for decorative icons next to visible text or inside labelled buttons. */
+  title?: string;
+}
+
+export function Icon({ name, size = 18, title }: IconProps) {
+  return (
+    <svg
+      className="ui-icon"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      role={title ? "img" : undefined}
+      aria-hidden={title ? undefined : true}
+      aria-label={title}
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}

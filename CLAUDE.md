@@ -1,0 +1,71 @@
+# CLAUDE.md
+
+Guidance for Claude Code sessions in this workspace.
+
+## What this is
+
+A monorepo for a growing portfolio of top-tier products that share foundations. Read in this order:
+
+1. `README.md`: products, layout, principles
+2. `docs/ROADMAP.md`: what's now and next
+3. The product's `README.md` and `docs/` (PRD, ARCHITECTURE, MILESTONES, …)
+
+Current state: **house-studio M1 done (walls; doors and windows; rooms, slabs and levels; plan view and dimensions; wall types with layers; the timed demo run). M2 in progress: slice 1, roofs, and slice 2, stairs and slab openings, done.** Packages `doc-model`, `engine-3d`, `geometry`, `ui` and the editor app `products/house-studio/apps/web` exist. Next is M2 slice 3 (materials), then furnishing and lighting. `e2e/demo.spec.ts` scripts the M1 demo end to end; keep it passing.
+
+## Commands
+
+```sh
+pnpm install
+pnpm dev          # editor at http://localhost:5173
+pnpm check        # lint, format, typecheck, test, build (Turborepo)
+pnpm e2e          # Playwright; set PW_CHANNEL=chrome to use installed Chrome instead of downloading Chromium
+```
+
+Windows note: pnpm's and Turborepo's task runners fail when the repo path is very long, because their binaries end up past the 260-character limit. If you see `ENOENT` for `turbo.exe` or "cannot find the path" from `pnpm -r`, the repo is too deep. Move it somewhere short like `C:\dev\Keystone`, or run each package's scripts from inside its folder with `pnpm exec`.
+
+## Layout
+
+- `products/<codename>/`: kebab-case codename. Each has `README.md` (status, doc index) and `docs/`.
+- `packages/<name>/`: shared libraries published in-repo as `@keystone/<name>`. See `packages/README.md`.
+- `docs/IDEAS.md`: idea backlog. New product ideas from the user go here using the template.
+- `docs/decisions/NNNN-<slug>.md`: ADRs. Status `Proposed` → `Accepted` → `Superseded by NNNN`.
+
+## Stack (ADR 0001 to 0006, all Proposed)
+
+In use: pnpm 12 workspaces with a version catalog (`pnpm-workspace.yaml`) · Turborepo · TypeScript 6.0 strict (pinned below 6.1 until typescript-eslint supports TS 7) · React 19 + Vite 8 · Three.js r187 `WebGPURenderer` (WebGL2 fallback) · Vitest 5 + Playwright · ESLint 10 + Prettier · `clipper2-ts` (Clipper2 booleans) and `earcut` (triangulation with holes), plain JavaScript inside `@keystone/geometry` (ADR 0006).
+Planned: Manifold for 3D booleans, when something needs them (roof–wall cleanup, dormers); there's no WASM yet · Web Workers for geometry and parsing · Tauri for desktop · Python only for ML services.
+
+Shared packages export TypeScript source directly (`"exports": "./src/index.ts"`); there is no package build step. pnpm enforces a minimum release age on dependencies: don't add `minimumReleaseAgeExclude` entries; pick an older version instead.
+
+## Code conventions
+
+- **Editor core is framework-free** (`apps/web/src/editor/Editor.ts`); React reads it through `Signal`s and `useSignal`. 3D objects are never created in React components.
+- **All document edits go through transactions** (`store.transact` or `store.begin` … `commit`). Pass a `mergeKey` for rapid repeated edits.
+- **Tools** are state machines in `editor/tools.ts`; `onPointerDown` returning true claims the drag from the camera.
+- **Geometry is derived** in `editor/sceneSync.ts` from entities; never edit meshes directly. Wall joins are derived too (`domain/walls.ts`): never store them; edits that move walls must keep attached ends with them (`planWallMove`, `planEndpointMove`).
+- **Openings live on their wall** (`domain/openings.ts`): `offset` is the centre along the host's reference line. Any edit that changes walls must also move their openings in the same transaction (the editor's `editWalls` / `fitOpeningsIn` do this); deleting walls deletes what they host. Wall meshes must stay closed (`isClosedMesh` in tests).
+- **Wall types** (`domain/wallTypes.ts`, ADR 0004) are document entities with layers, exterior first; walls point at one with `typeId`, and `flipped` puts the exterior on the left face. A wall's `thickness` always equals its type's total: change thickness or layers only through the editor's wall-type commands (`setWallsType`, `setWallsThickness`, `updateWallType`, …); the `keepWallTypes` commit hook runs before the room and dimension hooks, copies library types in and repairs mismatches. Layer bands come from `layerBands`; plan styles and 3D surfaces are per layer, never per wall.
+- **Levels:** walls, blocks and rooms carry a `level`; heights are above the level's floor, and objects are placed at its elevation in `sceneSync`. Walls only join walls on their own level (the domain functions group by level). Tools work on the active level (`editor.level`, `editor.levelWalls()`), and `editor.pick` only returns things on it.
+- **Rooms are traced from walls** (`domain/rooms.ts`); the `Room` entity only keeps user data plus a point. The editor's commit hook (`keepRooms`, via `store.addCommitHook`) creates, re-anchors and removes rooms in the same transaction as any wall edit, so never create or delete rooms by hand. Rooms aren't elements: they're selectable (`isSelectable`) but not counted, moved or deleted.
+- **Snapping** lives in `editor/snapping.ts` (pure, unit-tested); tools call `editor.snapAt`. Screen-space aids go through `editor.overlay`. Points on a wall snap to whole drawing steps from its nearer end.
+- **Walls drawn across walls:** the wall tool splits a new wall where it crosses others (`crossingsAlong` in `domain/walls.ts`), since walls only join at shared points or where one ends on another. Moves and reshapes don't split.
+- **Views:** the 3D viewport and the 2D plan are both `EditorView`s (`editor/views.ts`). Tools never touch a viewport directly: use `editor.groundAt`, `editor.toScreen`, `editor.pick` and `editor.setCursor`, which go to the view under the pointer, so every tool works in plan, 3D and split. Overlays (room labels, dimensions, drawing aids) render once per visible view and re-project on `view.version`.
+- **The plan is drawn from a pure plan model** (`domain/planDrawing.ts`, ADR 0003): polygons and polylines in mm with a style, plus pick regions. Add plan symbols there, not in React; `PlanCanvas` only draws each style as one SVG path. The plan camera never moves on its own after it first fits.
+- **Roofs** (`domain/roofs.ts`, ADR 0005) stand over a footprint and store an outline, one `slope`/`gable` kind per edge, pitch, overhang, thickness and base height; their faces come from `straightSkeleton` in `@keystone/geometry` (gables are weight 0). The `keepRoofs` commit hook, after `keepDimensions`, moves roofs onto their footprint when walls change, so never patch a roof's outline by hand; change edges only through the editor's roof commands (`setRoofShape`, `turnRoofs`, `setRoofEdge`), which refuse arrangements that can't be built. Roofs are elements (counted, deleted) but picked by a click and never dragged or nudged. Gable infill and plan lines are derived.
+- **Stairs** (`domain/stairs.ts`, ADR 0006) stand on a level and climb to the floor of the level above, or by the level's own height on the top level.
+  - The rise is derived, never stored; only `risers` is.
+  - They store `shape`, `start`, `angle`, `side`, `width`, `going`, `split` and `gap`.
+  - Their geometry, plan symbol and the openings they cut are derived in `sceneSync` with `subtractPolygons`, never stored. The openings go in the floor above and the room ceilings below it.
+  - Change stairs only through the editor's stair commands (`updateStairs`, `setStairShape`, `turnStairs`, `flipStairs`), which refuse stairs that can't be built.
+  - Stairs are elements: counted, moved with the selection and deleted.
+  - Floors and ceilings with holes go through `@keystone/geometry` regions (`triangulateRegion`, `extrudeRegion`), which keep meshes closed.
+- **Dimensions** (`domain/dimensions.ts`) attach their ends to wall corners, faces, ends and opening jambs. The `keepDimensions` commit hook moves attached ends and deletes dimensions whose wall or opening is gone, in the same transaction; never patch them by hand. Dimensions are annotations: selectable and deletable, but not elements (not counted, not moved with a selection).
+- Add a `data-testid` for anything e2e tests must read. E2E tests can find a model point on screen with `window.houseStudioTest.toScreen(x, y, z)` (read-only).
+
+## Rules
+
+- **Products never import from each other.** Promote shared code to `packages/` instead.
+- **Keep docs true.** When scope or a decision changes, update the PRD / MILESTONES / ADR in the same change, and bump its "Last updated" date.
+- **Expensive-to-reverse choices get an ADR** before code depends on them.
+- **Open questions** live in each PRD's "Open questions" table. When the user decides one, record the answer there (and in an ADR if architectural).
+- **house-studio specifics:** the parametric document is the source of truth; geometry is derived. Lengths are stored in millimetres, model is Z-up. Every import commits as a single undo step.

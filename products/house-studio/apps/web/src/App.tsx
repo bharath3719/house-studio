@@ -1,0 +1,113 @@
+import { AppShell } from "@keystone/ui";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Inspector } from "./components/Inspector";
+import { PlanCanvas } from "./components/PlanCanvas";
+import { StatusLine } from "./components/StatusLine";
+import { ToolRail } from "./components/ToolRail";
+import { Brand, TopBar } from "./components/TopBar";
+import { ViewOverlays, ViewportOverlays } from "./components/ViewportOverlays";
+import { EditorContext } from "./editor/context";
+import { Editor } from "./editor/Editor";
+import { loadViewMode, type ViewMode } from "./editor/views";
+
+const noSubscription = () => () => {};
+
+/** The editor's view mode; before the editor exists, the saved preference, so the first frame has the right panes. */
+function useViewMode(editor: Editor | null, initial: ViewMode): ViewMode {
+  return useSyncExternalStore(editor ? editor.state.subscribe : noSubscription, () =>
+    editor ? editor.state.get().viewMode : initial,
+  );
+}
+
+export function App() {
+  const sceneRef = useRef<HTMLDivElement>(null);
+  const planRef = useRef<HTMLDivElement>(null);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [initialMode] = useState(loadViewMode);
+  const mode = useViewMode(editor, initialMode);
+
+  useEffect(() => {
+    const sceneHost = sceneRef.current;
+    const planHost = planRef.current;
+    if (!sceneHost || !planHost) return;
+    let cancelled = false;
+    let created: Editor | null = null;
+    Editor.create(sceneHost, planHost).then(
+      (instance) => {
+        if (cancelled) instance.dispose();
+        else {
+          created = instance;
+          setEditor(instance);
+          exposeTestHook(instance);
+        }
+      },
+      (error: unknown) => {
+        console.error(error);
+        if (!cancelled) setFailure(error instanceof Error ? error.message : String(error));
+      },
+    );
+    return () => {
+      cancelled = true;
+      created?.dispose();
+    };
+  }, []);
+
+  const viewport = (
+    <div className="viewport" data-testid="viewport" data-ready={editor ? "true" : "false"} data-view={mode}>
+      <div className={`viewport__panes viewport__panes--${mode}`}>
+        <div className="viewport__pane viewport__pane--3d" data-testid="scene-view">
+          <div ref={sceneRef} className="viewport__host" />
+          {editor && mode !== "plan" ? <ViewOverlays view={editor.sceneView} /> : null}
+        </div>
+        <div className="viewport__pane viewport__pane--plan" data-testid="plan-view">
+          <div ref={planRef} className="viewport__host viewport__host--plan">
+            {editor ? <PlanCanvas /> : null}
+          </div>
+          {editor && mode !== "3d" ? <ViewOverlays view={editor.planView} /> : null}
+        </div>
+      </div>
+      {editor ? (
+        <ViewportOverlays />
+      ) : (
+        <div className="viewport__loading" role={failure ? "alert" : "status"}>
+          {failure ? (
+            <div className="viewport__failure">
+              <strong>3D rendering couldn&apos;t start in this browser.</strong>
+              <span>
+                Try a recent version of Chrome, Edge, Firefox or Safari with hardware acceleration on.
+              </span>
+              <code>{failure}</code>
+            </div>
+          ) : (
+            "Starting 3D engine…"
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <EditorContext.Provider value={editor}>
+      <AppShell
+        top={editor ? <TopBar /> : <Brand />}
+        tools={editor ? <ToolRail /> : null}
+        main={viewport}
+        side={editor ? <Inspector /> : null}
+        status={editor ? <StatusLine /> : null}
+      />
+    </EditorContext.Provider>
+  );
+}
+
+/**
+ * A read-only hook for end-to-end tests: where a model point (mm, Z-up) appears on screen in the
+ * 3D view (`toScreen`) or the plan (`toPlan`), so a test can point at a known spot on a wall. It
+ * exposes no way to change the document.
+ */
+function exposeTestHook(editor: Editor) {
+  (window as unknown as { houseStudioTest?: unknown }).houseStudioTest = {
+    toScreen: (x: number, y: number, z: number) => editor.viewport.projectToScreen([x, y, z]),
+    toPlan: (x: number, y: number) => editor.planView.toScreen([x, y, 0]),
+  };
+}

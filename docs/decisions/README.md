@@ -1,0 +1,38 @@
+# Architecture Decision Records
+
+One file per decision that is expensive to reverse. Number them in order and never reuse a number.
+To change a decision, write a new ADR and mark the old one `Superseded by NNNN`.
+
+| #                                                          | Decision                                                                          | Status   |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------- | -------- |
+| [0001](0001-monorepo-with-shared-packages.md)              | One monorepo, products + shared packages                                          | Proposed |
+| [0002](0002-web-first-typescript-threejs.md)               | Web-first TypeScript + Three.js for 3D products; Tauri for desktop                | Proposed |
+| [0003](0003-plan-view-svg-from-plan-model.md)              | house-studio's 2D plan view is SVG line art from a pure plan model                | Proposed |
+| [0004](0004-wall-types-in-the-document.md)                 | house-studio wall types are document entities with layers                         | Proposed |
+| [0005](0005-roofs-from-footprints-by-weighted-skeleton.md) | house-studio roofs follow their footprint, shaped by a weighted straight skeleton | Proposed |
+| [0006](0006-stairs-and-slab-openings.md)                   | house-studio stairs climb to the next level and cut openings by polygon booleans  | Proposed |
+
+## Template
+
+```markdown
+# NNNN: <Decision>
+
+- **Status:** Proposed | Accepted | Superseded by NNNN
+- **Date:** YYYY-MM-DD
+
+## Context
+
+What forces are at play and why we need to decide now.
+
+## Decision
+
+What we will do.
+
+## Alternatives considered
+
+Each option and why it lost.
+
+## Consequences
+
+What gets easier, what gets harder, what we must watch.
+```

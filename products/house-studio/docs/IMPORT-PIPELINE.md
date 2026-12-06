@@ -1,0 +1,105 @@
+# Import pipeline: `house-studio`
+
+Status: Draft · Last updated: 2026-12-01
+
+## 1. Goal
+
+**Any input becomes an editable native model.** Where we can understand the file (plans, CAD, BIM), we produce real walls, openings, slabs and rooms, not a frozen mesh. Where we can't (arbitrary 3D models), we keep it as a placeable asset or a reference to trace over.
+
+## 2. Pipeline stages
+
+```
+ Detect ──▶ Parse ──▶ Normalize ──▶ Interpret ──▶ Review ──▶ Commit
+ sniff       format     units, axes,   semantics:      user checks    native elements,
+ bytes       parser     scale, origin  walls, doors,   with confidence one undo step
+ + ext       (worker)                  rooms, assets   highlights
+```
+
+- **Detect:** sniff magic bytes plus extension; never trust the extension alone.
+- **Parse:** format-specific parser in a Web Worker (or server-side for heavy or licensed formats), streaming with progress and cancel.
+- **Normalize:** convert to millimetres, Z-up, sensible origin; read declared units (DXF `$INSUNITS`, IFC unit assignments, glTF metres) or ask the user to calibrate.
+- **Interpret:** map content to native elements with a confidence score per element.
+- **Review:** overlay results on the source; low-confidence items highlighted; quick fix tools (retype, merge, split, delete, redraw).
+- **Commit:** a single command, so one undo removes the whole import.
+
+## 3. Format matrix
+
+| Format                           | What it gives us                                     | How we read it                                                                                               | Result                                                                                                                             | Phase                                  |
+| -------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| **JPG / PNG / WebP / HEIC**      | Raster floor plan, scan or phone photo               | Underlay + calibration (M3); ML recognition (M4)                                                             | Underlay → traced or auto-recognized walls, openings, rooms                                                                        | M3 / M4                                |
+| **PDF**                          | Vector or scanned plans                              | pdf.js: vector path extraction; raster fallback to ML                                                        | Vector: linework → walls. Scanned: same as image                                                                                   | M3 / M4                                |
+| **DXF**                          | 2D/3D CAD linework, layers, blocks                   | Open-spec parser in worker                                                                                   | Layers as underlay; layer mapping → walls/doors/windows; blocks → assets                                                           | M3                                     |
+| **DWG**                          | AutoCAD native                                       | Options: ODA Drawings SDK (commercial), LibreDWG (GPL, isolated server-side converter), or ask users for DXF | Converted to DXF path                                                                                                              | M4+ (needs licensing decision, PRD Q4) |
+| **IFC 2x3 / 4.x**                | Full BIM semantics                                   | web-ifc (WASM)                                                                                               | IfcWall → Wall, IfcDoor/IfcWindow → Opening, IfcSlab → Slab, IfcSpace → Room, IfcBuildingStorey → Level; unmapped → reference mesh | M4                                     |
+| **glTF / GLB**                   | Meshes with PBR materials                            | Three.js GLTFLoader (+ Draco/meshopt/KTX2)                                                                   | Asset (furniture) or reference geometry                                                                                            | M3                                     |
+| **OBJ (+MTL), FBX, STL**         | Meshes                                               | Three.js loaders                                                                                             | Asset or reference                                                                                                                 | M3                                     |
+| **DAE, 3DS, PLY, others**        | Meshes                                               | assimp compiled to WASM                                                                                      | Asset or reference                                                                                                                 | Later                                  |
+| **SketchUp SKP**                 | Groups, components, materials                        | SketchUp SDK (check licence terms), server-side                                                              | Mesh + component structure; optional wall inference                                                                                | Later                                  |
+| **Revit RVT**                    | Not openly readable                                  | Ask users to export IFC                                                                                      | Via IFC                                                                                                                            | —                                      |
+| **USDZ (Apple RoomPlan)**        | LiDAR room scans with semantic walls, doors, windows | USD parsing                                                                                                  | Native walls and openings; ideal for renovations                                                                                   | P2                                     |
+| **Point clouds E57 / LAS / PLY** | Raw scans                                            | Streaming octree viewer; plane fitting                                                                       | Reference cloud + assisted wall fitting                                                                                            | P2                                     |
+
+## 4. Floor-plan recognition (the differentiator, M4)
+
+Turns an image or scanned PDF into walls, doors, windows and rooms.
+
+1. **Preprocess:** deskew, perspective-correct phone photos, denoise, binarize, crop to the plan area.
+2. **Segment and detect:** a segmentation model for walls, doors, windows and room regions; an object detector for symbols (door swings, stairs, sanitary fixtures, kitchen units).
+3. **Read text:** OCR for dimension strings and room labels. A vision-language model (e.g. Claude) as a second pass to read awkward labels, interpret dimension chains and sanity-check the overall layout.
+4. **Infer scale:** from recognized dimensions (solve for px→mm across several dimensions, reject outliers), or the user clicks two points and enters a known length.
+5. **Vectorize:** skeletonize wall masks into centerlines with thickness; regularize (snap to orthogonal and dominant angles, merge collinear segments, close small gaps).
+6. **Build the model:** wall graph → joins → room faces; place openings on host walls with widths from detections; carry over room names from OCR.
+7. **Score:** confidence per element plus an overall score; low-confidence areas flagged for review.
+
+**Data and models**
+
+- Start from published approaches and public datasets (CubiCasa5K, R2V, RPLAN). **Check each dataset's licence for commercial use before training on it.**
+- Fine-tune on our own data, collected only with explicit user opt-in.
+- Serve via ONNX on a GPU service first; consider ONNX Runtime Web (WebGPU) in the browser later for privacy and offline use.
+
+**Benchmark (tracked in CI)**
+
+- Wall IoU and centerline accuracy; door/window precision and recall; room count and area error (%); time from upload to corrected model.
+- Target: ≥ 90% of walls correct before review on typical residential plans.
+
+## 5. Manual-assisted import (M3, ships before ML)
+
+Robust, always-available path that also becomes the correction tool for M4:
+
+- Place an image/PDF/DXF as an **underlay** on a level, set opacity, rotate, and **calibrate scale** with two points and a known length.
+- **Trace tools** snap to underlay edges and DXF linework: click along walls, auto-detect thickness from parallel lines.
+- **DXF layer mapping:** "layer A-WALL → walls, A-DOOR → doors", remembered per user.
+
+## 6. Large files, safety and privacy
+
+- Parsers run in Web Workers; heavy or licensed conversions run server-side in isolated, resource-limited containers.
+- Validate size and type; enforce memory budgets; stream where possible; files above a threshold go server-side.
+- Uploaded files are private, encrypted at rest, deletable by the user, and never used for training without opt-in.
+
+## 7. Importer interface
+
+```ts
+interface Importer {
+  id: string; // "dxf", "ifc", "floorplan-raster"
+  extensions: string[];
+  sniff(head: Uint8Array): boolean; // magic-byte check
+  parse(file: Blob, ctx: ImportContext): Promise<ImportResult>;
+}
+
+interface ImportContext {
+  targetLevel: string;
+  units?: Units; // user override
+  signal: AbortSignal;
+  progress(fraction: number, label?: string): void;
+}
+
+interface ImportResult {
+  elements: DraftElement[]; // native elements, each with confidence 0..1
+  underlays: Underlay[]; // images / linework for tracing
+  assets: AssetRef[]; // meshes kept as furniture or reference
+  detectedUnits: Units | null;
+  warnings: ImportWarning[];
+}
+```
+
+Importers live in `@keystone/file-io` when generic (glTF, OBJ, DXF parsing) and in `house-studio` when they interpret house semantics (DXF layers → walls, IFC → native, floor-plan recognition).

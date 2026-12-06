@@ -1,0 +1,584 @@
+import { createId, type Entity, type Schema } from "@keystone/doc-model";
+import type { Vec2 } from "@keystone/geometry";
+import type { UnitSystem } from "../units";
+import { DEFAULT_WALL_TYPE_ID, ensureWallTypes, libraryWallType, wallTypeThickness } from "./wallTypes";
+
+export type { Vec2 };
+export type Vec3 = readonly [number, number, number];
+
+/** Project-wide settings. Exactly one per document, with a fixed id. */
+export interface ProjectEntity extends Entity {
+  readonly kind: "Project";
+  readonly name: string;
+  readonly unitSystem: UnitSystem;
+}
+
+/**
+ * A storey. Its elements stand on its floor at `elevation`; its floor slab hangs below that, and
+ * the next level up normally starts `height` above it. Levels are ordered by elevation.
+ */
+export interface LevelEntity extends Entity {
+  readonly kind: "Level";
+  readonly name: string;
+  /** Height of the finished floor above the project's zero, mm. */
+  readonly elevation: number;
+  /** Floor-to-floor height: where a level added above starts, mm. */
+  readonly height: number;
+  /** Thickness of the floor slab under the level's rooms and walls, mm. 0 for none. */
+  readonly slabThickness: number;
+}
+
+/**
+ * A simple massing block. The M0 stand-in element that proves the pipeline
+ * (document → geometry → viewport → selection → undo → persistence).
+ */
+export interface BlockEntity extends Entity {
+  readonly kind: "Block";
+  readonly name: string;
+  /** Id of the level it stands on. */
+  readonly level: string;
+  /** Centre of the base, mm, with z above the level's floor. */
+  readonly position: Vec3;
+  /** Width (x), depth (y), height (z), mm. */
+  readonly size: Vec3;
+  /** Rotation about the vertical axis, radians. */
+  readonly rotation: number;
+  /** Hex colour, e.g. "#d8d2c4". */
+  readonly color: string;
+}
+
+/**
+ * Which face the drawn reference line runs along, looking from start to end.
+ * `center`: the line is the wall's centreline. `left`/`right`: the line is that face,
+ * and the wall's thickness grows to the other side.
+ */
+export type WallJustify = "left" | "center" | "right";
+
+/** One layer of a wall type: a material (see `wallTypes.ts`) and how thick it is. */
+export interface WallLayer {
+  readonly material: string;
+  /** mm. */
+  readonly thickness: number;
+}
+
+/**
+ * What walls are built from: layers listed from the exterior face to the interior face. Walls refer
+ * to a type, so changing it changes every wall of that type. See ADR 0004.
+ */
+export interface WallTypeEntity extends Entity {
+  readonly kind: "WallType";
+  readonly name: string;
+  readonly layers: readonly WallLayer[];
+}
+
+/**
+ * A straight wall. The document stores intent (a reference line, type, height);
+ * its outline, joins with neighbours and mesh are derived (see `walls.ts`).
+ * Walls whose endpoints coincide, or whose endpoint lies on another wall, join automatically.
+ */
+export interface WallEntity extends Entity {
+  readonly kind: "Wall";
+  readonly name: string;
+  /** Id of the level it stands on. Walls join only walls on the same level. */
+  readonly level: string;
+  /** Reference line endpoints in plan, mm. */
+  readonly start: Vec2;
+  readonly end: Vec2;
+  /** What it's built from: a `WallType` in the document. */
+  readonly typeId: string;
+  /**
+   * Total thickness, mm: always its type's total, kept in step by the editor, so geometry code can
+   * read it without looking the type up.
+   */
+  readonly thickness: number;
+  /** mm, measured from its level's floor. */
+  readonly height: number;
+  readonly justify: WallJustify;
+  /** False: the type's first (exterior) layer is on the right face, looking from start to end. True: on the left. */
+  readonly flipped: boolean;
+}
+
+/** Which end of an opening a door hangs from, towards the host wall's start or end. */
+export type OpeningHinge = "start" | "end";
+/** A face of the host wall, looking from its start to its end. */
+export type WallSide = "left" | "right";
+
+/**
+ * A door or window cut into a wall. It stores where it sits on its host and how big it is;
+ * the hole in the wall and the frame, leaf and glass are derived (see `openings.ts`).
+ * Deleting the host deletes its openings, and edits that move a wall carry them along.
+ */
+export interface OpeningEntity extends Entity {
+  readonly kind: "Opening";
+  readonly name: string;
+  /** Id of the wall it is cut into. */
+  readonly host: string;
+  /** A starter-library type (`openingTypes.ts`): whether it is a door or window and how it looks. */
+  readonly typeId: string;
+  /** Distance along the host's reference line from its start to the opening's centre, mm. */
+  readonly offset: number;
+  /** Rough opening size, mm. The frame sits inside it. */
+  readonly width: number;
+  readonly height: number;
+  /** Height of the opening's bottom above the wall base, mm. 0 for doors. */
+  readonly sill: number;
+  /** Doors: the jamb the leaf hangs from. */
+  readonly hinge: OpeningHinge;
+  /** The face a door opens towards. For any opening, the face its distances are measured along. */
+  readonly side: WallSide;
+}
+
+/**
+ * A room: an area enclosed by walls on one level. Its outline, area and floor are derived from
+ * the walls around it (see `rooms.ts`); the room itself keeps what the user gives it, like a name.
+ * The editor creates, keeps and removes rooms as walls close and open areas, in the same undo step.
+ */
+export interface RoomEntity extends Entity {
+  readonly kind: "Room";
+  readonly name: string;
+  readonly level: string;
+  /**
+   * A point inside the room, in plan, mm: where its label goes and how it is told apart from
+   * other rooms. Kept at the room's most open point as walls change.
+   */
+  readonly point: Vec2;
+  /** Height of the ceiling above the level's floor, mm. */
+  readonly ceilingHeight: number;
+}
+
+/** A wall outline corner: where a face meets the neighbouring wall's face (or the square end). */
+export type WallCorner = "rightStart" | "rightEnd" | "leftStart" | "leftEnd";
+
+/**
+ * What a dimension end is attached to, so it follows when walls move. Resolved against the walls
+ * as they stand (see `dimensions.ts`). Deleting the wall or opening deletes the dimension.
+ */
+export type DimensionAnchor =
+  /** A corner of a wall's outline. Follows joins, thickness and justification. */
+  | { readonly kind: "corner"; readonly wall: string; readonly corner: WallCorner }
+  /** An end of a wall's reference line. */
+  | { readonly kind: "end"; readonly wall: string; readonly end: "start" | "end" }
+  /** A point on a wall face, `distance` mm along the wall from its `from` end. */
+  | {
+      readonly kind: "face";
+      readonly wall: string;
+      readonly side: WallSide;
+      readonly from: "start" | "end";
+      readonly distance: number;
+    }
+  /** A jamb of a door or window, where it meets one face of its wall. */
+  | {
+      readonly kind: "jamb";
+      readonly opening: string;
+      readonly edge: "start" | "end";
+      readonly side: WallSide;
+    };
+
+/**
+ * A dimension on a level: the distance between two points, measured along a fixed direction and
+ * drawn as a dimension line `offset` away from them. Ends can be attached to walls and openings,
+ * and then move with them; `start` and `end` hold where they were last resolved.
+ */
+export interface DimensionEntity extends Entity {
+  readonly kind: "Dimension";
+  readonly level: string;
+  /** The measured points in plan, mm. */
+  readonly start: Vec2;
+  readonly end: Vec2;
+  /** Direction the distance is measured along, radians counter-clockwise from +x. */
+  readonly angle: number;
+  /** Distance of the dimension line from `start`, mm, to the left of the measuring direction (negative: right). */
+  readonly offset: number;
+  readonly startAnchor: DimensionAnchor | null;
+  readonly endAnchor: DimensionAnchor | null;
+}
+
+/**
+ * How a roof edge finishes: `slope` rises from an eave at the roof's pitch; `gable` ends the roof in
+ * an upright gable, filled down to the wall below. A roof with no sloping edges is flat.
+ */
+export type RoofEdge = "slope" | "gable";
+
+/**
+ * A roof standing on one level's walls. It keeps its outline (where its underside meets the walls'
+ * outer faces) and how each edge finishes; its faces, ridges, hips and valleys, eaves and gable ends
+ * are derived (see `roofs.ts`, ADR 0005). Roofs made on a footprint follow it as the walls change.
+ */
+export interface RoofEntity extends Entity {
+  readonly kind: "Roof";
+  readonly name: string;
+  /** Id of the level whose walls it stands on. */
+  readonly level: string;
+  /** Counter-clockwise, in plan, mm: the walls' outer faces at the height the roof sits at. */
+  readonly outline: readonly Vec2[];
+  /** One per outline edge: edge i runs from outline point i to point i + 1. */
+  readonly edges: readonly RoofEdge[];
+  /** Slope of every sloping face, radians from horizontal. */
+  readonly pitch: number;
+  /** How far the roof reaches out past its outline, at eaves and gable verges alike, mm. */
+  readonly overhang: number;
+  /** Depth of the roof build-up, square to its slope, mm. */
+  readonly thickness: number;
+  /** Height above the level's floor where the roof's underside meets the outline (the wall plate), mm. */
+  readonly baseHeight: number;
+}
+
+/** The plan shapes a stair can take: one flight, or two with a landing between them. */
+export type StairShape = "straight" | "L" | "U";
+
+/**
+ * A stair from one level's floor up to the next level's. It keeps where its foot is, which way it runs
+ * and its sizes; its flights, landing, steps and the opening it cuts in the floor above are derived
+ * (see `stairs.ts`, ADR 0006). It climbs to the floor of the level above, so it follows level heights.
+ */
+export interface StairEntity extends Entity {
+  readonly kind: "Stair";
+  readonly name: string;
+  /** Id of the level it stands on. */
+  readonly level: string;
+  readonly shape: StairShape;
+  /** Where the first riser meets the stair's outer side (the side away from any turn), in plan, mm. */
+  readonly start: Vec2;
+  /** Direction of travel up the first flight, radians counter-clockwise from +x. */
+  readonly angle: number;
+  /** Which side of its outer side the stair lies on, looking up it. L and U stairs turn that way. */
+  readonly side: WallSide;
+  /** Width of each flight, mm. */
+  readonly width: number;
+  /** Steps up from floor to floor, counting the last one onto the floor above. */
+  readonly risers: number;
+  /** Depth of each tread, from one riser to the next (the going), mm. */
+  readonly going: number;
+  /** L and U: risers up to the landing (the rest are after it). */
+  readonly split: number;
+  /** U: the gap between the two flights, mm. */
+  readonly gap: number;
+}
+
+export type HouseEntity =
+  | ProjectEntity
+  | LevelEntity
+  | WallTypeEntity
+  | BlockEntity
+  | WallEntity
+  | OpeningEntity
+  | RoomEntity
+  | RoofEntity
+  | StairEntity
+  | DimensionEntity;
+/**
+ * Entities the user places (counted and deletable), as opposed to settings, levels and rooms. All but
+ * roofs can be moved; roofs follow the walls they stand on.
+ */
+export type ElementEntity = BlockEntity | WallEntity | OpeningEntity | RoofEntity | StairEntity;
+/** Notes on the drawing: selectable and deletable, but not part of the model or counted. */
+export type AnnotationEntity = DimensionEntity;
+/** Entities that can be picked in the viewport and selected. */
+export type SelectableEntity = ElementEntity | RoomEntity | AnnotationEntity;
+
+export const PROJECT_ID = "project";
+/** The level every project starts with. Documents from before levels put everything on it. */
+export const GROUND_LEVEL_ID = "level-ground";
+export const MIN_BLOCK_SIZE = 10;
+export const MIN_WALL_THICKNESS = 10;
+export const MIN_WALL_HEIGHT = 10;
+/** Walls shorter than this are dropped when an edit finishes. */
+export const MIN_WALL_LENGTH = 1;
+
+export const WALL_DEFAULTS = {
+  typeId: DEFAULT_WALL_TYPE_ID,
+  thickness: 200,
+  height: 2700,
+  justify: "center",
+} as const satisfies Pick<WallEntity, "typeId" | "thickness" | "height" | "justify">;
+
+/** Smallest opening width and height, mm. */
+export const MIN_OPENING_SIZE = 100;
+
+/**
+ * A new level's floor-to-floor height and slab. 2.9 m less a 200 mm slab leaves 2.7 m, the default
+ * wall height, so walls on one level meet the slab of the next.
+ */
+export const LEVEL_DEFAULTS = { height: 2900, slabThickness: 200 } as const satisfies Pick<
+  LevelEntity,
+  "height" | "slabThickness"
+>;
+export const MIN_CEILING_HEIGHT = 100;
+
+/** Settings for new roofs: 35° pitch, 400 mm overhang, 250 mm deep. */
+export const ROOF_DEFAULTS = {
+  pitch: (35 * Math.PI) / 180,
+  overhang: 400,
+  thickness: 250,
+} as const satisfies Pick<RoofEntity, "pitch" | "overhang" | "thickness">;
+/** Pitches outside 1° to 75° are refused: flatter is a flat roof, steeper is a wall. */
+export const MIN_ROOF_PITCH = Math.PI / 180;
+export const MAX_ROOF_PITCH = (75 * Math.PI) / 180;
+export const MIN_ROOF_THICKNESS = 10;
+
+/** Settings for new stairs: 900 mm wide flights, 250 mm treads and a 100 mm gap between U flights. */
+export const STAIR_DEFAULTS = {
+  shape: "straight",
+  width: 900,
+  going: 250,
+  gap: 100,
+} as const satisfies Pick<StairEntity, "shape" | "width" | "going" | "gap">;
+export const MIN_STAIR_WIDTH = 300;
+export const MIN_STAIR_GOING = 100;
+export const MIN_STAIR_RISERS = 2;
+export const MAX_STAIR_RISERS = 60;
+
+export const HOUSE_SCHEMA: Schema = {
+  format: "house-studio/document",
+  // v2 (M1 slice 1): adds Wall entities. v3 (M1 slice 2): adds Opening entities; older documents
+  // contain neither, so they upgrade unchanged. v4 (M1 slice 3): adds Level and Room entities and
+  // puts walls and blocks on a level, so v3 documents get a ground level holding everything.
+  // v5 (M1 slice 4): adds Dimension entities; v4 documents have none, so they upgrade unchanged.
+  // v6 (M1 close-out): adds WallType entities and gives walls a type; each distinct thickness in a
+  // v5 document becomes a generic type, so walls keep their shape (ADR 0004).
+  // v7 (M2 slice 1): adds Roof entities; v6 documents have none, so they upgrade unchanged (ADR 0005).
+  // v8 (M2 slice 2): adds Stair entities; v7 documents have none, so they upgrade unchanged (ADR 0006).
+  version: 8,
+  migrations: {
+    1: (doc) => doc,
+    2: (doc) => doc,
+    3: (doc) => ({
+      ...doc,
+      entities: [
+        ...(doc.entities.some((e) => e.kind === "Level") ? [] : [createLevel({ id: GROUND_LEVEL_ID })]),
+        ...doc.entities.map((e) =>
+          (e.kind === "Wall" || e.kind === "Block") && !("level" in e) ? { ...e, level: GROUND_LEVEL_ID } : e,
+        ),
+      ],
+    }),
+    4: (doc) => doc,
+    5: (doc) => ({ ...doc, entities: ensureWallTypes(doc.entities as HouseEntity[]) }),
+    6: (doc) => doc,
+    7: (doc) => doc,
+  },
+};
+
+export const isLevel = (e: Entity | undefined): e is LevelEntity => e?.kind === "Level";
+export const isRoom = (e: Entity | undefined): e is RoomEntity => e?.kind === "Room";
+export const isBlock = (e: Entity | undefined): e is BlockEntity => e?.kind === "Block";
+export const isWall = (e: Entity | undefined): e is WallEntity => e?.kind === "Wall";
+export { isWallType } from "./wallTypes";
+export const isOpening = (e: Entity | undefined): e is OpeningEntity => e?.kind === "Opening";
+export const isRoof = (e: Entity | undefined): e is RoofEntity => e?.kind === "Roof";
+export const isStair = (e: Entity | undefined): e is StairEntity => e?.kind === "Stair";
+export const isElement = (e: Entity | undefined): e is ElementEntity =>
+  isBlock(e) || isWall(e) || isOpening(e) || isRoof(e) || isStair(e);
+export const isDimension = (e: Entity | undefined): e is DimensionEntity => e?.kind === "Dimension";
+export const isAnnotation = (e: Entity | undefined): e is AnnotationEntity => isDimension(e);
+export const isSelectable = (e: Entity | undefined): e is SelectableEntity =>
+  isElement(e) || isRoom(e) || isAnnotation(e);
+/** Entities the user can delete directly: elements and annotations (rooms follow their walls). */
+export const isDeletable = (e: Entity | undefined): e is ElementEntity | AnnotationEntity =>
+  isElement(e) || isAnnotation(e);
+export const isProject = (e: Entity | undefined): e is ProjectEntity => e?.kind === "Project";
+
+export function createProject(init: Partial<Omit<ProjectEntity, "id" | "kind">> = {}): ProjectEntity {
+  return {
+    id: PROJECT_ID,
+    kind: "Project",
+    name: init.name ?? "Untitled house",
+    unitSystem: init.unitSystem ?? defaultUnitSystem(),
+  };
+}
+
+export function createLevel(init: Partial<Omit<LevelEntity, "kind">> = {}): LevelEntity {
+  return {
+    id: init.id ?? createId("level"),
+    kind: "Level",
+    name: init.name ?? "Ground floor",
+    elevation: init.elevation ?? 0,
+    height: init.height ?? LEVEL_DEFAULTS.height,
+    slabThickness: init.slabThickness ?? LEVEL_DEFAULTS.slabThickness,
+  };
+}
+
+export function createRoom(
+  init: Partial<Omit<RoomEntity, "kind">> & Pick<RoomEntity, "point" | "level">,
+): RoomEntity {
+  return {
+    id: init.id ?? createId("room"),
+    kind: "Room",
+    name: init.name ?? "Room",
+    level: init.level,
+    point: init.point,
+    ceilingHeight: init.ceilingHeight ?? LEVEL_DEFAULTS.height - LEVEL_DEFAULTS.slabThickness,
+  };
+}
+
+export function createBlock(init: Partial<Omit<BlockEntity, "kind">> = {}): BlockEntity {
+  return {
+    id: init.id ?? createId("block"),
+    kind: "Block",
+    name: init.name ?? "Block",
+    level: init.level ?? GROUND_LEVEL_ID,
+    position: init.position ?? [0, 0, 0],
+    size: init.size ?? [1000, 1000, 1000],
+    rotation: init.rotation ?? 0,
+    color: init.color ?? "#d9d3c7",
+  };
+}
+
+/**
+ * A wall. Its thickness defaults to its type's total when the type is a library one; pass both
+ * `typeId` and `thickness` for document types.
+ */
+export function createWall(
+  init: Partial<Omit<WallEntity, "kind">> & Pick<WallEntity, "start" | "end">,
+): WallEntity {
+  const typeId = init.typeId ?? WALL_DEFAULTS.typeId;
+  const library = libraryWallType(typeId);
+  return {
+    id: init.id ?? createId("wall"),
+    kind: "Wall",
+    name: init.name ?? "Wall",
+    level: init.level ?? GROUND_LEVEL_ID,
+    start: init.start,
+    end: init.end,
+    typeId,
+    thickness: init.thickness ?? (library ? wallTypeThickness(library) : WALL_DEFAULTS.thickness),
+    height: init.height ?? WALL_DEFAULTS.height,
+    justify: init.justify ?? WALL_DEFAULTS.justify,
+    flipped: init.flipped ?? false,
+  };
+}
+
+export function createWallType(
+  init: Partial<Omit<WallTypeEntity, "kind">> & Pick<WallTypeEntity, "layers">,
+): WallTypeEntity {
+  return {
+    id: init.id ?? createId("walltype"),
+    kind: "WallType",
+    name: init.name ?? "Wall type",
+    layers: init.layers,
+  };
+}
+
+export function createOpening(
+  init: Partial<Omit<OpeningEntity, "kind">> &
+    Pick<OpeningEntity, "host" | "typeId" | "offset" | "width" | "height" | "sill">,
+): OpeningEntity {
+  return {
+    id: init.id ?? createId("opening"),
+    kind: "Opening",
+    name: init.name ?? "Opening",
+    host: init.host,
+    typeId: init.typeId,
+    offset: init.offset,
+    width: init.width,
+    height: init.height,
+    sill: init.sill,
+    hinge: init.hinge ?? "start",
+    side: init.side ?? "right",
+  };
+}
+
+export function createRoof(
+  init: Partial<Omit<RoofEntity, "kind">> & Pick<RoofEntity, "outline" | "edges" | "level">,
+): RoofEntity {
+  return {
+    id: init.id ?? createId("roof"),
+    kind: "Roof",
+    name: init.name ?? "Roof",
+    level: init.level,
+    outline: init.outline,
+    edges: init.edges,
+    pitch: init.pitch ?? ROOF_DEFAULTS.pitch,
+    overhang: init.overhang ?? ROOF_DEFAULTS.overhang,
+    thickness: init.thickness ?? ROOF_DEFAULTS.thickness,
+    baseHeight: init.baseHeight ?? WALL_DEFAULTS.height,
+  };
+}
+
+/** A stair. Pass `risers` for its level's height (see `stairRisersFor`); `split` defaults to half way. */
+export function createStair(
+  init: Partial<Omit<StairEntity, "kind">> & Pick<StairEntity, "start" | "level" | "risers">,
+): StairEntity {
+  return {
+    id: init.id ?? createId("stair"),
+    kind: "Stair",
+    name: init.name ?? "Stair",
+    level: init.level,
+    shape: init.shape ?? STAIR_DEFAULTS.shape,
+    start: init.start,
+    angle: init.angle ?? Math.PI / 2,
+    side: init.side ?? "left",
+    width: init.width ?? STAIR_DEFAULTS.width,
+    risers: init.risers,
+    going: init.going ?? STAIR_DEFAULTS.going,
+    split: init.split ?? Math.ceil(init.risers / 2),
+    gap: init.gap ?? STAIR_DEFAULTS.gap,
+  };
+}
+
+export function createDimension(
+  init: Partial<Omit<DimensionEntity, "kind">> & Pick<DimensionEntity, "start" | "end">,
+): DimensionEntity {
+  const { start, end } = init;
+  return {
+    id: init.id ?? createId("dim"),
+    kind: "Dimension",
+    level: init.level ?? GROUND_LEVEL_ID,
+    start,
+    end,
+    angle: init.angle ?? Math.atan2(end[1] - start[1], end[0] - start[0]),
+    offset: init.offset ?? 0,
+    startAnchor: init.startAnchor ?? null,
+    endAnchor: init.endAnchor ?? null,
+  };
+}
+
+/**
+ * Makes a loaded document well-formed: adds a Project entity and a level if there are none, puts
+ * walls, blocks, rooms, roofs, stairs and dimensions whose level is missing on the lowest level, drops openings
+ * whose host wall is missing (they could never be shown or selected) and roofs whose outline and edges
+ * don't match up, and gives every wall a type that
+ * matches its thickness (see `ensureWallTypes`). Rooms are settled separately (`prepareDocument`),
+ * since that needs the wall graph.
+ */
+export function ensureProject(entities: readonly HouseEntity[]): HouseEntity[] {
+  let levels = entities.filter(isLevel);
+  const extra: HouseEntity[] = [];
+  if (!levels.length) {
+    const ground = createLevel({ id: GROUND_LEVEL_ID });
+    levels = [ground];
+    extra.push(ground);
+  }
+  const levelIds = new Set(levels.map((l) => l.id));
+  const lowest = levels.reduce((a, b) => (b.elevation < a.elevation ? b : a)).id;
+  const walls = new Set(entities.filter(isWall).map((w) => w.id));
+  const kept = entities
+    .filter((e) => !isOpening(e) || walls.has(e.host))
+    .filter((e) => !isRoof(e) || (e.outline.length >= 3 && e.edges.length === e.outline.length))
+    .map((e) =>
+      (isWall(e) || isBlock(e) || isRoom(e) || isRoof(e) || isStair(e) || isDimension(e)) &&
+      !levelIds.has(e.level)
+        ? { ...e, level: lowest }
+        : e,
+    );
+  if (!kept.some(isProject)) extra.unshift(createProject());
+  return ensureWallTypes([...extra, ...kept]);
+}
+
+/** "Block 3" if "Block 1" and "Block 2" exist. */
+export function nextName(prefix: string, existing: Iterable<string>): string {
+  const pattern = new RegExp(`^${prefix} (\\d+)$`);
+  let max = 0;
+  for (const name of existing) {
+    const n = Number(pattern.exec(name)?.[1] ?? 0);
+    if (n > max) max = n;
+  }
+  return `${prefix} ${max + 1}`;
+}
+
+/** Imperial for US, Liberia and Myanmar locales; metric elsewhere. */
+export function defaultUnitSystem(
+  locale = typeof navigator !== "undefined" ? navigator.language : "en",
+): UnitSystem {
+  const region = locale.split("-")[1]?.toUpperCase();
+  return region === "US" || region === "LR" || region === "MM" ? "imperial" : "metric";
+}
