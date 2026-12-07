@@ -24,6 +24,7 @@ import { openingType } from "./openingTypes";
 import type { RoofGeometry } from "./roofs";
 import { stairPlanLines, type StairGeometry } from "./stairs";
 import type { BlockEntity, OpeningEntity, WallEntity, WallTypeEntity } from "./schema";
+import type { MaterialLookup } from "./materials";
 import { layerBands, type LayerHatch } from "./wallTypes";
 import type { WallOutline } from "./walls";
 
@@ -144,6 +145,8 @@ export interface PlanInput {
   readonly walls: readonly WallEntity[];
   /** Wall types by id, for drawing layers. Walls whose type is missing are drawn as one generic layer. */
   readonly types?: ReadonlyMap<string, WallTypeEntity>;
+  /** Materials by id, for each layer's hatch (the document's, else the library's). Defaults to the library. */
+  readonly materials?: MaterialLookup;
   /** Their solved outlines (walls without one are too short to draw). */
   readonly outlines: ReadonlyMap<string, WallOutline>;
   /** Openings hosted by those walls. */
@@ -321,7 +324,7 @@ export function buildPlanDrawing(input: PlanInput): PlanDrawing {
       continue;
     }
     breaks.sort((a, b) => a[0] - b[0]);
-    const bands = layerBands(wall, frame, input.types?.get(wall.typeId));
+    const bands = layerBands(wall, frame, input.types?.get(wall.typeId), input.materials);
     let from = -Infinity;
     for (const [u0, u1] of [...breaks, [Infinity, Infinity] as [number, number]]) {
       const piece = clipAlong(outline.polygon, frame, from, u0);

@@ -60,6 +60,22 @@ describe("planRooms", () => {
     expect(rooms[1]!.sides).toContain("d:right");
   });
 
+  it("records where each room runs along the wall faces around it, split at T joins", () => {
+    const walls = [...loop(box(6000, 4000)), createWall({ id: "d", start: [2000, 0], end: [2000, 4000] })];
+    const rooms = planRooms(walls).rooms.sort((a, b) => a.area - b.area);
+    const along = (i: number, side: string) =>
+      rooms[i]!.spans.filter((s) => `${s.wall}:${s.side}` === side).map((s) => [s.from, s.to]);
+    for (const room of rooms) expect(room.spans).toHaveLength(room.sides.length);
+    // The bottom wall runs from x 0 to 6000; the divider meets it at 2000.
+    expect(along(0, "w1:left")).toEqual([[0, 2000]]);
+    expect(along(1, "w1:left")).toEqual([[2000, 6000]]);
+    // The top wall runs from x 6000 back to 0, so the divider meets it 4000 along.
+    expect(along(0, "w3:left")).toEqual([[4000, 6000]]);
+    expect(along(1, "w3:left")).toEqual([[0, 4000]]);
+    expect(along(0, "d:left")).toEqual([[0, 4000]]);
+    expect(along(1, "d:right")).toEqual([[0, 4000]]);
+  });
+
   it("treats a side made of several walls in a line as one straight side", () => {
     const walls = [
       createWall({ id: "a", start: [0, 0], end: [2500, 0] }),

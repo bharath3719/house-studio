@@ -2,6 +2,7 @@ import { parseDocument } from "@keystone/doc-model";
 import { describe, expect, it } from "vitest";
 import { OPENING_TYPES, openingType } from "./openingTypes";
 import { prepareDocument } from "./document";
+import { libraryMaterial } from "./materials";
 import { DEFAULT_WALL_TYPE_ID, libraryWallType } from "./wallTypes";
 import {
   createBlock,
@@ -67,7 +68,13 @@ describe("house schema", () => {
       HOUSE_SCHEMA,
     );
     expect(doc.schemaVersion).toBe(HOUSE_SCHEMA.version);
-    expect(doc.entities).toEqual([libraryWallType(DEFAULT_WALL_TYPE_ID), project, level, wall]);
+    expect(doc.entities).toEqual([
+      libraryMaterial("generic"),
+      libraryWallType(DEFAULT_WALL_TYPE_ID),
+      project,
+      level,
+      wall,
+    ]);
   });
 
   it("gives a loaded document a level and rooms for the areas its walls enclose", () => {
@@ -139,7 +146,14 @@ describe("house schema", () => {
     });
     const orphan = { ...hosted, id: "orphan", host: "gone" };
     const loaded = ensureProject([wall, hosted, orphan]);
-    expect(loaded.map((e) => e.kind)).toEqual(["WallType", "Project", "Level", "Wall", "Opening"]);
+    expect(loaded.map((e) => e.kind)).toEqual([
+      "Material",
+      "WallType",
+      "Project",
+      "Level",
+      "Wall",
+      "Opening",
+    ]);
     expect(loaded.some((e) => e.id === "orphan")).toBe(false);
   });
 

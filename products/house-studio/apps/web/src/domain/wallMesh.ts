@@ -5,13 +5,14 @@ import type { WallOutline } from "./walls";
 
 /**
  * What a group of a wall mesh's triangles shows:
- * - `face`: one of the two long faces.
+ * - `face`: one of the two long faces. `part` counts the face splits passed to {@link buildWallMesh}
+ *   before it, so each part can show its own finish (0 when the face isn't split).
  * - `layer`: where a layer is seen across the wall: free ends, opening reveals, sills and heads, the base.
  * - `cut`: a layer's strip of the top, which reads like a section cut from above.
  * `band` indexes the bands passed to {@link buildWallMesh}, right face first.
  */
 export type WallSurface =
-  | { readonly kind: "face"; readonly side: "left" | "right" }
+  | { readonly kind: "face"; readonly side: "left" | "right"; readonly part: number }
   | { readonly kind: "layer"; readonly band: number }
   | { readonly kind: "cut"; readonly band: number };
 
@@ -57,6 +58,10 @@ class Triangles {
 
 const sortedUnique = (values: number[]) => [...new Set(values)].sort((a, b) => a - b);
 
+/** Sorted, with values closer than `eps` to the one before dropped. */
+const sortedApart = (values: number[], eps = 1e-6) =>
+  sortedUnique(values).filter((v, i, list) => i === 0 || v - list[i - 1]! > eps);
+
 /**
  * The points where the segment from `a` to `b` (local `[u, v]`) crosses each of `levels` (values of
  * `v`), in order from `a`. Each point has exactly that `v`, and its `u` is interpolated from the end
@@ -93,13 +98,17 @@ function refine(ring: readonly Vec2[], levels: readonly number[]): Vec2[] {
  * are the outline, split where an opening reaches the floor or the top. The result is closed: every
  * edge is shared by exactly two triangles.
  *
- * `cuts` must come from {@link resolveOpenings}: sorted, inside the clear span and apart.
+ * `cuts` must come from {@link resolveOpenings}: sorted, inside the clear span and apart. `splits` are
+ * extra places along each long face (distance from the wall's start, mm) where it is cut into parts, so
+ * parts of a face can show different finishes; they become column edges like the openings' sides. A
+ * split inside an opening is left out, and the opening's column goes with the part before the split.
  */
 export function buildWallMesh(
   wall: WallEntity,
   outline: WallOutline,
   cuts: readonly OpeningCut[],
   layers?: readonly MeshBand[],
+  splits?: { readonly left?: readonly number[]; readonly right?: readonly number[] },
 ): WallMeshData {
   const frame = wallFrame(wall);
   const height = wall.height;
@@ -123,7 +132,8 @@ export function buildWallMesh(
 
   const buckets = new Map<string, { surface: WallSurface; tris: Triangles }>();
   const bucket = (surface: WallSurface): Triangles => {
-    const key = surface.kind === "face" ? `face:${surface.side}` : `${surface.kind}:${surface.band}`;
+    const key =
+      surface.kind === "face" ? `face:${surface.side}:${surface.part}` : `${surface.kind}:${surface.band}`;
     let entry = buckets.get(key);
     if (!entry) {
       entry = { surface, tris: new Triangles() };
@@ -132,14 +142,32 @@ export function buildWallMesh(
     return entry.tris;
   };
   const cutEdges = cuts.flatMap((c) => [c.u0, c.u1]);
+  // Face splits strictly inside each face and outside the openings: one off the face changes nothing,
+  // and one across an opening falls between its sides, which already break the face. Parts are still
+  // counted against every split given, so they keep matching the caller's list.
+  const inCut = (u: number) => cuts.some((c) => u > c.u0 + 1e-6 && u < c.u1 - 1e-6);
+  const faceSplits = (list: readonly number[] | undefined, from: number, to: number) =>
+    sortedApart((list ?? []).filter((u) => u > from + 1e-6 && u < to - 1e-6 && !inCut(u)));
+  const rightSplits = faceSplits(splits?.right, rs[0], re[0]);
+  const leftSplits = faceSplits(splits?.left, ls[0], le[0]);
+  const partOf = (list: readonly number[] | undefined, u: number) => (list ?? []).filter((s) => s < u).length;
 
-  // Long faces, column by column.
-  const longFace = (v: number, from: number, to: number, normal: Local, faces: Triangles) => {
-    const breaks = [from, ...cutEdges, to];
+  // Long faces, column by column: columns break at the openings' sides and at the face splits.
+  const longFace = (
+    v: number,
+    from: number,
+    to: number,
+    normal: Local,
+    side: "left" | "right",
+    cutsAt: readonly number[],
+    given: readonly number[] | undefined,
+  ) => {
+    const breaks = sortedApart([from, ...cutEdges, ...cutsAt, to]);
+    const holeAt = (u: number) => cuts.find((c) => u > c.u0 && u < c.u1);
     const solid = (i: number): Interval[] => {
       if (i < 0 || i >= breaks.length - 1) return [];
-      if (i % 2 === 0) return [[0, height]];
-      const cut = cuts[(i - 1) / 2]!;
+      const cut = holeAt((breaks[i]! + breaks[i + 1]!) / 2);
+      if (!cut) return [[0, height]];
       const cells: Interval[] = [];
       if (cut.z0 > 0) cells.push([0, cut.z0]);
       if (cut.z1 < height) cells.push([cut.z1, height]);
@@ -148,6 +176,8 @@ export function buildWallMesh(
     for (let i = 0; i < breaks.length - 1; i++) {
       const ua = breaks[i]!;
       const ub = breaks[i + 1]!;
+      const middle = (ua + ub) / 2;
+      const faces = bucket({ kind: "face", side, part: partOf(given, middle) });
       for (const [lo, hi] of solid(i)) {
         const inside = (cells: Interval[]) => cells.flat().filter((z) => z > lo && z < hi);
         const left = sortedUnique([lo, hi, ...inside(solid(i - 1))]);
@@ -158,13 +188,13 @@ export function buildWallMesh(
       }
     }
   };
-  longFace(vRight, rs[0], re[0], [0, -1, 0], bucket({ kind: "face", side: "right" }));
-  longFace(vLeft, ls[0], le[0], [0, 1, 0], bucket({ kind: "face", side: "left" }));
+  longFace(vRight, rs[0], re[0], [0, -1, 0], "right", rightSplits, splits?.right);
+  longFace(vLeft, ls[0], le[0], [0, 1, 0], "left", leftSplits, splits?.left);
 
   // Caps: the outline, split where openings reach them, with every column edge as a vertex, then
   // into one strip per layer.
-  const rightU = sortedUnique([rs[0], ...cutEdges, re[0]]);
-  const leftU = sortedUnique([ls[0], ...cutEdges, le[0]]);
+  const rightU = sortedApart([rs[0], ...cutEdges, ...rightSplits, re[0]]);
+  const leftU = sortedApart([ls[0], ...cutEdges, ...leftSplits, le[0]]);
   const cap = (z: number, gaps: Interval[], normal: Local, kind: "layer" | "cut") => {
     const bounds: number[] = [-Infinity, ...gaps.flat(), Infinity];
     for (let i = 0; i < bounds.length; i += 2) {

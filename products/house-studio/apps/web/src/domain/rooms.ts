@@ -12,8 +12,19 @@ import {
   sub,
   type Vec2,
 } from "@keystone/geometry";
-import { createRoom, nextName, type RoomEntity, type WallEntity } from "./schema";
+import { createRoom, nextName, type RoomEntity, type WallEntity, type WallSide } from "./schema";
 import { solveWallGraph, type Joint, type JointEnd, type WallGraph } from "./walls";
+
+/**
+ * A stretch of one wall face around a room: between two joints along the wall, measured along its
+ * reference line from its start, mm. Where another wall meets a face at a T, the face is split there.
+ */
+export interface WallSpan {
+  readonly wall: string;
+  readonly side: WallSide;
+  readonly from: number;
+  readonly to: number;
+}
 
 /** Enclosed areas smaller than this (mm², 0.05 m²) are slivers between walls, not rooms. */
 export const MIN_ROOM_AREA = 50_000;
@@ -32,6 +43,8 @@ export interface RoomFace {
   readonly label: Vec2;
   /** The wall faces around it, as `wallId:left` or `wallId:right`. Used to follow a room through edits. */
   readonly sides: readonly string[];
+  /** The stretches of wall face around it, one per side in `sides`: where its wall finish goes. */
+  readonly spans: readonly WallSpan[];
 }
 
 /** What one level's walls enclose. */
@@ -47,6 +60,7 @@ export interface LevelPlan {
 interface Cycle {
   points: Vec2[];
   sides: string[];
+  spans: WallSpan[];
   component: number;
 }
 
@@ -111,6 +125,7 @@ export function planRooms(walls: readonly WallEntity[], graph: WallGraph = solve
         perimeter: polygonPerimeter(room.polygon),
         label: [Math.round(x), Math.round(y)],
         sides: room.cycle.sides,
+        spans: room.cycle.spans,
       };
     }),
     footprints,
@@ -157,24 +172,32 @@ function traceCycles(joints: readonly Joint[]): Cycle[] {
       if (visited.has(`${j0}:${e0}`)) return;
       const points: Vec2[] = [];
       const sides: string[] = [];
+      const spans: WallSpan[] = [];
       let j = j0;
       let e = e0;
       for (let step = 0; step < limit; step++) {
         visited.add(`${j}:${e}`);
         const end = joints[j]!.ends[e]!;
         // The face is on the left of the direction of travel.
-        sides.push(`${end.wall.id}:${end.forward ? "left" : "right"}`);
+        const side = end.forward ? "left" : "right";
+        sides.push(`${end.wall.id}:${side}`);
         const arrival = follow(j, end);
         if (!arrival) return;
         const ends = joints[arrival.joint]!.ends;
         const twin = ends[arrival.end]!;
+        spans.push({
+          wall: end.wall.id,
+          side,
+          from: Math.min(end.along, twin.along),
+          to: Math.max(end.along, twin.along),
+        });
         // Turn as sharply left as possible: the next end clockwise from the one we arrived along.
         const nextIndex = (arrival.end - 1 + ends.length) % ends.length;
         points.push(twin.rightCorner!, ends[nextIndex]!.leftCorner!);
         j = arrival.joint;
         e = nextIndex;
         if (j === j0 && e === e0) {
-          cycles.push({ points, sides, component: root(j0) });
+          cycles.push({ points, sides, spans, component: root(j0) });
           return;
         }
       }

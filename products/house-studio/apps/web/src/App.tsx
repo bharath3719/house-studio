@@ -102,12 +102,16 @@ export function App() {
 
 /**
  * A read-only hook for end-to-end tests: where a model point (mm, Z-up) appears on screen in the
- * 3D view (`toScreen`) or the plan (`toPlan`), so a test can point at a known spot on a wall. It
- * exposes no way to change the document.
+ * 3D view (`toScreen`) or the plan (`toPlan`), so a test can point at a known spot on a wall, and
+ * the ids of the materials the selected objects’ 3D meshes show (`selectedMeshMaterials`). It exposes
+ * no way to change the document.
  */
 function exposeTestHook(editor: Editor) {
   (window as unknown as { houseStudioTest?: unknown }).houseStudioTest = {
     toScreen: (x: number, y: number, z: number) => editor.viewport.projectToScreen([x, y, z]),
     toPlan: (x: number, y: number) => editor.planView.toScreen([x, y, 0]),
+    selectedMeshMaterials: () => [
+      ...new Set(editor.state.get().selection.flatMap((id) => editor.meshMaterials(id))),
+    ],
   };
 }

@@ -11,6 +11,7 @@ To change a decision, write a new ADR and mark the old one `Superseded by NNNN`.
 | [0004](0004-wall-types-in-the-document.md)                 | house-studio wall types are document entities with layers                         | Proposed |
 | [0005](0005-roofs-from-footprints-by-weighted-skeleton.md) | house-studio roofs follow their footprint, shaped by a weighted straight skeleton | Proposed |
 | [0006](0006-stairs-and-slab-openings.md)                   | house-studio stairs climb to the next level and cut openings by polygon booleans  | Proposed |
+| [0007](0007-materials-and-finishes.md)                     | house-studio materials are document entities; surfaces get finishes               | Proposed |
 
 ## Template
 

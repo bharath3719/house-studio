@@ -50,6 +50,7 @@ export {
   unionPolygons,
   type Region,
 } from "./regions";
+export { planarUVs } from "./uv";
 export {
   straightSkeleton,
   type SkeletonArc,

@@ -77,7 +77,8 @@ import { createUnitBlockGeometry } from "./sceneSync";
 import type { DimOverlay } from "./overlay";
 import type { SnapResult } from "./snapping";
 
-export type ToolId = "select" | "wall" | "block" | "door" | "window" | "dimension" | "roof" | "stair";
+export type ToolId =
+  "select" | "wall" | "block" | "door" | "window" | "dimension" | "roof" | "stair" | "paint";
 
 export interface ToolPointer {
   clientX: number;
@@ -491,6 +492,47 @@ export class SelectTool implements Tool {
     const n = drag.blocks.size + drag.stairs.size + walls;
     if (n > 1) return `Move ${n} objects`;
     return walls ? "Move wall" : drag.stairs.size ? "Move stair" : "Move block";
+  }
+}
+
+/**
+ * Paints finishes. A click puts the paint material on what's under the pointer on the active level: a wall
+ * face (the side clicked), a room's floor, a roof's covering or a stair's treads. Shift-click on a wall
+ * paints every wall face in the room it looks into; Alt-click picks up the material under the pointer.
+ */
+export class PaintTool implements Tool {
+  readonly id = "paint";
+  readonly cursor = "crosshair";
+  readonly hint =
+    "Click a wall face, floor, roof or stair to paint it · Shift-click a wall: every wall in that room · Alt-click: pick up a material · Drag to orbit · Esc to finish";
+
+  constructor(private readonly editor: Editor) {}
+
+  deactivate(): void {
+    this.editor.paintTarget.set(null);
+  }
+
+  onHover(p: ToolPointer | null): void {
+    const next = p ? this.editor.paintTargetAt(p.clientX, p.clientY, p.shift) : null;
+    // Only when it changes, so the inspector doesn't re-render on every move.
+    if (JSON.stringify(next) !== JSON.stringify(this.editor.paintTarget.get()))
+      this.editor.paintTarget.set(next);
+  }
+
+  onClick(p: ToolPointer): void {
+    const target = this.editor.paintTargetAt(p.clientX, p.clientY, p.shift);
+    if (!target) {
+      this.editor.showNotice("Click a wall face, a floor, a roof or a stair to paint it.");
+      return;
+    }
+    if (p.alt) {
+      this.editor.setPaintMaterial(target.current);
+      this.editor.showNotice(`Painting with ${this.editor.material(target.current).name}.`);
+      return;
+    }
+    const material = this.editor.paintMaterial.get();
+    this.editor.setFinish(target.targets, material, `Paint ${target.label}`);
+    this.onHover(p);
   }
 }
 

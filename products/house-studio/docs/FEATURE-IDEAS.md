@@ -1,6 +1,6 @@
 # Feature ideas: `house-studio`
 
-Status: Backlog · Last updated: 2026-12-06
+Status: Backlog · Last updated: 2026-12-07
 
 Feature ideas from the user that aren't scheduled yet. Each one keeps what was asked, what already exists or is planned, and the questions to settle before it's built. When an idea is picked up, move its scope into the [PRD](PRD.md) and [Milestones](MILESTONES.md) and mark it `Scheduled` here.
 
@@ -15,11 +15,10 @@ Two things several ideas need:
 
 ## 1. More types for everything, and materials
 
-- **Status:** Idea (partly under way)
+- **Status:** Idea (wall types and materials done)
 - **Asked (2026-12-06):** several types of walls, windows, doors, roofs, compound walls and so on, and a choice of materials. It must never be a bottleneck: good defaults, with no list of choices in the way. Whoever wants something different clicks to open the choices and picks a type or material.
-- **What exists:** wall types with layers and a starter library of 7 ([ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md)); a built-in library of 7 door and window types, with sizes kept on each opening; roofs in hip, gable, shed and flat, with any edge a slope or a gable; built-in wall materials.
-- **Planned:** PBR materials (paint, tile, wood, stone) with per-face assignment in M2 slice 3.
-- **To add:** door and window types as document entities with an editor, like wall types; more starter types for every element; compound wall types (see 7); one material picker shared by walls, floors, roofs, openings and site.
+- **What exists:** wall types with layers and a starter library of 7 ([ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md)); a built-in library of 7 door and window types, with sizes kept on each opening; roofs in hip, gable, shed and flat, with any edge a slope or a gable; materials as document entities with a starter library of 36 and one picker for wall faces, room floors, ceilings and walls, roof coverings, stair treads and wall layers, behind a click, plus a paint tool ([ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md), M2 slice 3).
+- **To add:** door and window types as document entities with an editor, like wall types; more starter types for every element; compound wall types (see 7); the same material picker for openings and the site.
 - **Principle for every picker:** defaults first, choices behind a click. Tools draw with a sensible type straight away, and the inspector shows the current type with a way to change it.
 
 ## 2. WASD movement

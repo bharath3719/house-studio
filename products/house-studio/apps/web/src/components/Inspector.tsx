@@ -13,7 +13,8 @@ import { useEffect, useRef } from "react";
 import { openingType, openingTypesOf, type OpeningCategory } from "../domain/openingTypes";
 import { roofShapeOf, turnRoof, type RoofShapeName } from "../domain/roofs";
 import { STAIR_LIMITS, stairRisersFor, stairWarnings, type StairWarning } from "../domain/stairs";
-import { MIN_LAYER_THICKNESS, WALL_MATERIALS, wallMaterial, wallTypeThickness } from "../domain/wallTypes";
+import { MATERIAL_CATEGORIES, type FinishTarget } from "../domain/materials";
+import { MIN_LAYER_THICKNESS, wallTypeThickness } from "../domain/wallTypes";
 import {
   isDimension,
   isElement,
@@ -38,6 +39,7 @@ import {
   type BlockEntity,
   type DimensionEntity,
   type LevelEntity,
+  type MaterialCategory,
   type OpeningEntity,
   type RoofEdge,
   type RoofEntity,
@@ -48,6 +50,7 @@ import {
   type WallEntity,
   type WallJustify,
   type WallLayer,
+  type WallSide,
   type WallTypeEntity,
 } from "../domain/schema";
 import { wallAngle, wallLength } from "../domain/walls";
@@ -55,6 +58,7 @@ import type { Editor } from "../editor/Editor";
 import { useEditor } from "../editor/context";
 import { gapSides } from "../editor/openingPlacement";
 import { useSignal } from "../lib/signal";
+import { FinishField, MaterialGrid, Swatch, type FinishFieldProps } from "./MaterialPicker";
 import { formatAngle, formatArea, formatLength, parseAngle, parseLength, type UnitSystem } from "../units";
 
 const JUSTIFY_OPTIONS = [
@@ -124,7 +128,12 @@ export function Inspector() {
     );
   }
   if (rooms.length && !elements.length && !dims.length) {
-    return rooms.length === 1 ? <RoomInspector room={rooms[0]!} /> : <RoomsInspector rooms={rooms} />;
+    return (
+      <>
+        {rooms.length === 1 ? <RoomInspector room={rooms[0]!} /> : <RoomsInspector rooms={rooms} />}
+        <FinishesPanel items={rooms} />
+      </>
+    );
   }
   if (elements.length === 1 && !rooms.length && !dims.length) {
     const [element] = elements;
@@ -132,12 +141,25 @@ export function Inspector() {
       return (
         <>
           <WallInspector wall={element} />
+          <FinishesPanel items={[element]} />
           <WallLayersPanel walls={[element]} />
         </>
       );
     if (isOpening(element)) return <OpeningInspector opening={element} />;
-    if (isRoof(element)) return <RoofInspector roof={element} />;
-    if (isStair(element)) return <StairInspector stair={element} />;
+    if (isRoof(element))
+      return (
+        <>
+          <RoofInspector roof={element} />
+          <FinishesPanel items={[element]} />
+        </>
+      );
+    if (isStair(element))
+      return (
+        <>
+          <StairInspector stair={element} />
+          <FinishesPanel items={[element]} />
+        </>
+      );
     return <BlockInspector block={element as BlockEntity} />;
   }
   if (elements.length + rooms.length + dims.length > 1) {
@@ -146,6 +168,7 @@ export function Inspector() {
       return (
         <>
           <WallsInspector walls={walls} />
+          <FinishesPanel items={walls} />
           <WallLayersPanel walls={walls} />
         </>
       );
@@ -173,6 +196,7 @@ export function Inspector() {
   if (tool === "door" || tool === "window") return <OpeningToolInspector category={tool} />;
   if (tool === "roof") return <RoofToolInspector />;
   if (tool === "stair") return <StairToolInspector />;
+  if (tool === "paint") return <PaintToolInspector />;
   return <ProjectInspector />;
 }
 
@@ -590,7 +614,18 @@ function LayerList({
     [next[i], next[i + by]] = [next[i + by]!, next[i]!];
     return next;
   };
-  const materials = WALL_MATERIALS.map((m) => ({ value: m.id, label: m.name }));
+  const editor = useEditor();
+  const rank = (c: MaterialCategory) => {
+    const i = LAYER_CATEGORIES.indexOf(c);
+    return i >= 0 ? i : LAYER_CATEGORIES.length + MATERIAL_CATEGORIES.findIndex((m) => m.id === c);
+  };
+  const materials = [...editor.materialChoices()]
+    .sort((a, b) => rank(a.category) - rank(b.category))
+    .map((m) => ({
+      value: m.id,
+      label: m.name,
+      group: MATERIAL_CATEGORIES.find((c) => c.id === m.category)?.name,
+    }));
   return (
     <div className="layers" data-testid="wall-layers">
       <div className="layers__caption">
@@ -602,7 +637,7 @@ function LayerList({
           <li key={i} className="layers__row" data-testid={`wall-layer-${i}`}>
             <span
               className="layers__swatch"
-              style={{ background: wallMaterial(layer.material).color }}
+              style={{ background: editor.material(layer.material).color }}
               aria-hidden
             />
             {onChange ? (
@@ -666,7 +701,7 @@ function LayerList({
               </>
             ) : (
               <>
-                <span className="layers__name">{wallMaterial(layer.material).name}</span>
+                <span className="layers__name">{editor.material(layer.material).name}</span>
                 <span className="layers__value">{formatLength(layer.thickness, units)}</span>
               </>
             )}
@@ -686,6 +721,144 @@ function LayerList({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Material categories listed first for wall layers: what walls are built of before what finishes them. */
+const LAYER_CATEGORIES: readonly MaterialCategory[] = ["masonry", "concrete", "core", "plaster", "wood"];
+
+/** Categories listed first when picking each finish. */
+const PREFER: Record<"floor" | "walls" | "ceiling" | "covering" | "treads", readonly MaterialCategory[]> = {
+  floor: ["wood", "tile", "stone", "concrete"],
+  walls: ["paint", "plaster", "tile", "wood"],
+  ceiling: ["paint", "plaster", "wood"],
+  covering: ["roofing", "metal"],
+  treads: ["wood", "stone", "tile", "concrete"],
+};
+
+/** Labels for a wall's two faces: the rooms each looks into, "Outside", or left and right for a free wall. */
+function faceLabels(editor: Editor, wall: WallEntity): Record<WallSide, string> {
+  const left = editor.faceRooms(wall.id, "left");
+  const right = editor.faceRooms(wall.id, "right");
+  if (!left.length && !right.length) return { left: "Left face", right: "Right face" };
+  const name = (rooms: string[]) => (rooms.length ? `${rooms.join(" and ")} side` : "Outside");
+  const labels = { left: name(left), right: name(right) };
+  return labels.left === labels.right
+    ? { left: `${labels.left} (left)`, right: `${labels.right} (right)` }
+    : labels;
+}
+
+type Finishable = WallEntity | RoomEntity | RoofEntity | StairEntity;
+
+/** The finish fields for a selection of one kind. */
+function finishFields(editor: Editor, items: readonly Finishable[]): FinishFieldProps[] {
+  const on = (slot: FinishTarget["slot"]): FinishTarget[] => items.map((e) => ({ id: e.id, slot }));
+  const first = items[0];
+  if (!first) return [];
+  switch (first.kind) {
+    case "Wall": {
+      if (items.length > 1)
+        return [
+          {
+            label: "All faces",
+            testId: "finish-faces",
+            targets: [...on("left"), ...on("right")],
+            prefer: PREFER.walls,
+          },
+        ];
+      const labels = faceLabels(editor, first);
+      return (["left", "right"] as const).map((side) => ({
+        label: labels[side],
+        testId: `finish-${side}`,
+        targets: on(side),
+        prefer: PREFER.walls,
+      }));
+    }
+    case "Room":
+      return [
+        { label: "Floor", testId: "finish-floor", targets: on("floor"), prefer: PREFER.floor },
+        {
+          label: "Walls",
+          testId: "finish-walls",
+          targets: on("walls"),
+          prefer: PREFER.walls,
+          emptyText: "Each wall’s own",
+        },
+        { label: "Ceiling", testId: "finish-ceiling", targets: on("ceiling"), prefer: PREFER.ceiling },
+      ];
+    case "Roof":
+      return [
+        { label: "Covering", testId: "finish-covering", targets: on("covering"), prefer: PREFER.covering },
+      ];
+    case "Stair":
+      return [{ label: "Treads", testId: "finish-treads", targets: on("treads"), prefer: PREFER.treads }];
+  }
+}
+
+const FINISH_HINTS: Record<Finishable["kind"], string> = {
+  Wall: "A face shows its room’s wall finish, else its wall type’s outer layer, unless it’s set here.",
+  Room: "Walls finishes every wall face in the room; a face set on its own wall keeps that.",
+  Roof: "The covering is on the roof’s top and eaves; the gable walls under it keep the walls’ finish.",
+  Stair: "Treads, risers and landings all take the stair’s finish.",
+};
+
+/** The surfaces of the selected walls, rooms, roof or stair and what they're finished with. */
+function FinishesPanel({ items }: { items: readonly Finishable[] }) {
+  const editor = useEditor();
+  const fields = finishFields(editor, items);
+  if (!fields.length) return null;
+  return (
+    <Panel title="Finishes">
+      <div className="finishes">
+        {fields.map((f) => (
+          <FinishField key={f.testId} {...f} />
+        ))}
+      </div>
+      <p className="inspector__hint">
+        {FINISH_HINTS[items[0]!.kind]} Or press <Kbd>K</Kbd> and click surfaces to paint them.
+      </p>
+    </Panel>
+  );
+}
+
+/** The paint tool's material and what a click would paint. */
+function PaintToolInspector() {
+  const editor = useEditor();
+  const id = useSignal(editor.paintMaterial);
+  const target = useSignal(editor.paintTarget);
+  const material = editor.material(id);
+  return (
+    <>
+      <Panel title="Paint">
+        <div className="paint-current" data-testid="paint-material">
+          <Swatch material={material} size={28} />
+          <span>{material.name}</span>
+        </div>
+        <p className="inspector__text" data-testid="paint-target">
+          {target ? `Click to paint ${target.label}.` : "Point at a wall face, floor, roof or stair."}
+        </p>
+        <MaterialGrid
+          value={id}
+          prefer={PREFER.walls}
+          testId="paint-grid"
+          onPick={(next) => editor.setPaintMaterial(next)}
+        />
+      </Panel>
+      <Panel title="Painting">
+        <ul className="shortcuts">
+          <li>Click a wall face, floor, roof or stair to finish it</li>
+          <li>
+            <Kbd>Shift</Kbd>-click a wall to paint every wall in the room it faces
+          </li>
+          <li>
+            <Kbd>Alt</Kbd>-click to pick up a surface’s material
+          </li>
+          <li>
+            <Kbd>Esc</Kbd> finishes
+          </li>
+        </ul>
+      </Panel>
+    </>
   );
 }
 
@@ -1544,6 +1717,9 @@ function ProjectInspector() {
           </li>
           <li>
             <Kbd>S</Kbd> Stair: click its foot, then the way it goes up
+          </li>
+          <li>
+            <Kbd>K</Kbd> Paint: click surfaces to finish them
           </li>
           <li>
             <Kbd>B</Kbd> Block tool, then click the ground

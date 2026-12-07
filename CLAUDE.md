@@ -10,7 +10,7 @@ A monorepo for a growing portfolio of top-tier products that share foundations. 
 2. `docs/ROADMAP.md`: what's now and next
 3. The product's `README.md` and `docs/` (PRD, ARCHITECTURE, MILESTONES, …)
 
-Current state: **house-studio M1 done (walls; doors and windows; rooms, slabs and levels; plan view and dimensions; wall types with layers; the timed demo run). M2 in progress: slice 1, roofs, and slice 2, stairs and slab openings, done.** Packages `doc-model`, `engine-3d`, `geometry`, `ui` and the editor app `products/house-studio/apps/web` exist. Next is M2 slice 3 (materials), then furnishing and lighting. `e2e/demo.spec.ts` scripts the M1 demo end to end; keep it passing.
+Current state: **house-studio M1 done (walls; doors and windows; rooms, slabs and levels; plan view and dimensions; wall types with layers; the timed demo run). M2 in progress: slice 1, roofs; slice 2, stairs and slab openings; and slice 3, materials, done.** Packages `doc-model`, `engine-3d`, `geometry`, `ui` and the editor app `products/house-studio/apps/web` exist. Next is M2 slice 4 (furnishing and the asset library), then lighting. `e2e/demo.spec.ts` scripts the M1 demo end to end; keep it passing.
 
 ## Commands
 
@@ -30,7 +30,7 @@ Windows note: pnpm's and Turborepo's task runners fail when the repo path is ver
 - `docs/IDEAS.md`: idea backlog. New product ideas from the user go here using the template.
 - `docs/decisions/NNNN-<slug>.md`: ADRs. Status `Proposed` → `Accepted` → `Superseded by NNNN`.
 
-## Stack (ADR 0001 to 0006, all Proposed)
+## Stack (ADR 0001 to 0007, all Proposed)
 
 In use: pnpm 12 workspaces with a version catalog (`pnpm-workspace.yaml`) · Turborepo · TypeScript 6.0 strict (pinned below 6.1 until typescript-eslint supports TS 7) · React 19 + Vite 8 · Three.js r187 `WebGPURenderer` (WebGL2 fallback) · Vitest 5 + Playwright · ESLint 10 + Prettier · `clipper2-ts` (Clipper2 booleans) and `earcut` (triangulation with holes), plain JavaScript inside `@keystone/geometry` (ADR 0006).
 Planned: Manifold for 3D booleans, when something needs them (roof–wall cleanup, dormers); there's no WASM yet · Web Workers for geometry and parsing · Tauri for desktop · Python only for ML services.
@@ -59,8 +59,13 @@ Shared packages export TypeScript source directly (`"exports": "./src/index.ts"`
   - Change stairs only through the editor's stair commands (`updateStairs`, `setStairShape`, `turnStairs`, `flipStairs`), which refuse stairs that can't be built.
   - Stairs are elements: counted, moved with the selection and deleted.
   - Floors and ceilings with holes go through `@keystone/geometry` regions (`triangulateRegion`, `extrudeRegion`), which keep meshes closed.
+- **Materials** (`domain/materials.ts`, ADR 0007) are document entities; a starter library is copied in on first use by the `keepMaterials` commit hook, which runs last. Wall layers and finishes refer to them by id.
+  - Finishes are an optional `finishes` map: walls `left`/`right`, rooms `floor`/`ceiling`/`walls`, roofs `covering`, stairs `treads`. Unset slots show `FINISH_DEFAULTS`. Change them only through `setFinish`, and materials through `updateMaterial` / `duplicateMaterial`.
+  - A wall face takes its own finish, else its room's `walls` finish, else its type's outer layer. Faces are split by room in `sceneSync` (`faceParts` from the rooms' `spans`); never store the split.
+  - Every mesh needs `planarUVs` (metres) so textures stay true to scale. Textures are drawn in `editor/materialTextures.ts` from `patternLayout`; there are no image files.
+  - The paint tool (**K**) paints what `paintTargetAt` returns.
 - **Dimensions** (`domain/dimensions.ts`) attach their ends to wall corners, faces, ends and opening jambs. The `keepDimensions` commit hook moves attached ends and deletes dimensions whose wall or opening is gone, in the same transaction; never patch them by hand. Dimensions are annotations: selectable and deletable, but not elements (not counted, not moved with a selection).
-- Add a `data-testid` for anything e2e tests must read. E2E tests can find a model point on screen with `window.houseStudioTest.toScreen(x, y, z)` (read-only).
+- Add a `data-testid` for anything e2e tests must read. E2E tests can find a model point on screen with `window.houseStudioTest.toScreen(x, y, z)` or `toPlan(x, y)`, and read the materials the selected objects' meshes show with `selectedMeshMaterials()` (all read-only).
 
 ## Rules
 

@@ -56,6 +56,23 @@ import {
   restack,
   sortLevels,
 } from "../domain/levels";
+import {
+  finishOf,
+  finishSlots,
+  invalidMaterial,
+  isFinished,
+  isMaterial,
+  libraryMaterial,
+  MATERIAL_LIBRARY,
+  materialIdsIn,
+  materialUsage,
+  shownFinish,
+  wallMaterial,
+  withFinish,
+  type FinishSlot,
+  type FinishTarget,
+  type MaterialUsage,
+} from "../domain/materials";
 import { DEFAULT_OPENING_TYPE, openingType, type OpeningCategory } from "../domain/openingTypes";
 import { buildPlanDrawing, EMPTY_PLAN, PLAN_CUT_HEIGHT, type PlanDrawing } from "../domain/planDrawing";
 import {
@@ -120,6 +137,7 @@ import {
   type ElementEntity,
   type HouseEntity,
   type LevelEntity,
+  type MaterialEntity,
   type OpeningEntity,
   type ProjectEntity,
   type RoofEdge,
@@ -128,6 +146,7 @@ import {
   type StairEntity,
   type StairShape,
   type WallEntity,
+  type WallSide,
   type WallTypeEntity,
 } from "../domain/schema";
 import {
@@ -164,6 +183,7 @@ import {
   BlockTool,
   DimensionTool,
   OpeningTool,
+  PaintTool,
   RoofTool,
   SelectTool,
   StairTool,
@@ -209,6 +229,20 @@ export interface Notice {
   id: number;
   text: string;
   tone: "info" | "error";
+}
+
+/** Where a surface's material comes from: itself, the room a wall face looks into, its wall type, or a default. */
+export type FinishSource = "own" | "room" | "type" | "default";
+
+/** What a paint click would change. */
+export interface PaintTarget {
+  /** The entity under the pointer, to highlight. */
+  readonly id: string;
+  readonly targets: readonly FinishTarget[];
+  /** What gets painted, e.g. "Wall 3, Kitchen side" or "every wall in Kitchen". */
+  readonly label: string;
+  /** The material showing there now, which Alt-click picks up. */
+  readonly current: string;
 }
 
 interface PointerSession {
@@ -298,6 +332,10 @@ export class Editor {
   readonly roofSettings = new Signal<RoofToolSettings>({ shape: "gable", ...ROOF_DEFAULTS });
   /** Shape and sizes for new stairs. */
   readonly stairSettings = new Signal<StairToolSettings>({ ...STAIR_DEFAULTS });
+  /** The material the paint tool puts on what's clicked. */
+  readonly paintMaterial = new Signal<string>("paint-sage");
+  /** What a click with the paint tool would paint right now, described for the inspector. */
+  readonly paintTarget = new Signal<PaintTarget | null>(null);
   readonly backend: RenderBackend;
   readonly storageName: string;
 
@@ -310,6 +348,7 @@ export class Editor {
     dimension: DimensionTool;
     roof: RoofTool;
     stair: StairTool;
+    paint: PaintTool;
   };
   private tool: Tool;
   /** The view the pointer is in (or was last in): where tools take their input from. */
@@ -355,6 +394,7 @@ export class Editor {
     this.sync = new SceneSync(viewport, {
       walls: () => this.walls(),
       wallType: (id) => this.wallType(id),
+      material: (id) => this.material(id),
       openings: () => this.openings(),
       levels: () => this.levels(),
       rooms: () => this.rooms(),
@@ -371,6 +411,7 @@ export class Editor {
       dimension: new DimensionTool(this),
       roof: new RoofTool(this),
       stair: new StairTool(this),
+      paint: new PaintTool(this),
     };
     this.tool = this.tools.select;
     this.state = new Signal(this.buildState());
@@ -380,6 +421,8 @@ export class Editor {
     this.disposers.push(this.store.addCommitHook((tx) => this.keepRooms(tx)));
     this.disposers.push(this.store.addCommitHook((tx) => this.keepDimensions(tx)));
     this.disposers.push(this.store.addCommitHook((tx) => this.keepRoofs(tx)));
+    // Last: copies in library materials that anything above started using.
+    this.disposers.push(this.store.addCommitHook((tx) => this.keepMaterials(tx)));
     this.disposers.push(viewport.onStats((stats) => this.onStats(stats)));
     // The plan view redraws when it comes on screen (or changes size) after edits made while hidden.
     this.disposers.push(this.planView.size.subscribe(() => this.planStale && this.refreshPlan()));
@@ -438,6 +481,85 @@ export class Editor {
   /** How many walls, on any level, are of a type. */
   wallTypeUsage(id: string): number {
     return this.walls().filter((w) => w.typeId === id).length;
+  }
+
+  /** Materials in the document. */
+  materials(): MaterialEntity[] {
+    return this.store.ofKind("Material");
+  }
+
+  /** A material by id: the document's, else the starter library's, else generic. */
+  material(id: string): MaterialEntity {
+    const own = this.store.get(id);
+    return isMaterial(own) ? own : wallMaterial(id);
+  }
+
+  /**
+   * Materials to choose from, in a stable order: the library's (the document's copy where it has one),
+   * then the document's own (duplicates and the like), so a swatch doesn't move once it's used.
+   */
+  materialChoices(): MaterialEntity[] {
+    const own = new Map(this.materials().map((m) => [m.id, m]));
+    const library = MATERIAL_LIBRARY.map((m) => own.get(m.id) ?? m);
+    const extra = [...own.values()].filter((m) => !libraryMaterial(m.id));
+    return [...library, ...extra];
+  }
+
+  /** Surfaces a material finishes (set or by default) and walls built with it. */
+  materialUsage(id: string): MaterialUsage {
+    return materialUsage(this.store.all(), id);
+  }
+
+  /** Where rooms touch a wall face, along the wall from its start, as shown now. */
+  faceStretches(
+    wallId: string,
+    side: WallSide,
+  ): readonly { from: number; to: number; room: string | null }[] {
+    return this.sync.faceStretches(wallId, side);
+  }
+
+  /** The ids of the materials an object's 3D mesh shows (for tests). */
+  meshMaterials(id: string): string[] {
+    return this.sync.meshMaterials(id);
+  }
+
+  /**
+   * The material a surface shows now and where it comes from: set on the surface (`own`), a wall face's
+   * room or type, or the slot's default. Null for a room's walls left to each wall. For a wall face that
+   * runs through several rooms with different finishes, the first room's.
+   */
+  shownFinish(target: FinishTarget): { material: string; source: FinishSource } | null {
+    const entity = this.store.get(target.id);
+    if (!isFinished(entity) || !finishSlots(entity).includes(target.slot)) return null;
+    const own = finishOf(entity, target.slot);
+    if (own) return { material: own, source: "own" };
+    if (isWall(entity)) {
+      const side = target.slot as WallSide;
+      const rooms = this.faceStretches(entity.id, side)
+        .map((s) => (s.room ? this.store.get(s.room) : undefined))
+        .filter(isRoom);
+      const roomFinish = rooms.map((r) => r.finishes?.walls).find(Boolean);
+      if (roomFinish) return { material: roomFinish, source: "room" };
+      const type = this.wallType(entity.typeId);
+      const layers = type?.layers ?? [];
+      const exterior = layers[0]?.material ?? "generic";
+      const interior = layers.at(-1)?.material ?? "generic";
+      const right = entity.flipped ? interior : exterior;
+      const left = entity.flipped ? exterior : interior;
+      return { material: side === "right" ? right : left, source: "type" };
+    }
+    const shown = shownFinish(entity as RoomEntity | RoofEntity | StairEntity, target.slot);
+    return shown ? { material: shown, source: "default" } : null;
+  }
+
+  /** The names of the rooms a wall face looks into, in order along it; empty if it faces outside. */
+  faceRooms(wallId: string, side: WallSide): string[] {
+    const names: string[] = [];
+    for (const s of [...this.faceStretches(wallId, side)].sort((a, b) => a.from - b.from)) {
+      const room = s.room ? this.store.get(s.room) : undefined;
+      if (isRoom(room) && !names.includes(room.name)) names.push(room.name);
+    }
+    return names;
   }
 
   openings(): OpeningEntity[] {
@@ -775,8 +897,8 @@ export class Editor {
     if (this.tool.id === id) return;
     this.tool.deactivate?.();
     this.tool = this.tools[id];
-    // Placing openings shows the settings for the next one, not whatever was selected.
-    if (id === "door" || id === "window") this.setSelection([], false);
+    // Placing openings, or painting, shows the tool's settings, not whatever was selected.
+    if (id === "door" || id === "window" || id === "paint") this.setSelection([], false);
     // Roofs being added should be seen.
     if (id === "roof" && !this.showRoofs) this.toggleRoofs();
     this.tool.activate?.();
@@ -1328,6 +1450,126 @@ export class Editor {
     return true;
   }
 
+  // ── Materials and finishes ────────────────────────────────────
+
+  /**
+   * Puts a material on surfaces (wall faces, room floors, ceilings and walls, roof coverings, stair
+   * treads), or with `null` clears them back to their defaults, as one undo step. A library material is
+   * copied into the document by the commit hook. Returns false if none of the targets has that slot.
+   */
+  setFinish(targets: readonly FinishTarget[], materialId: string | null, label?: string): boolean {
+    const patches = new Map<string, Partial<Record<FinishSlot, string>>>();
+    for (const { id, slot } of targets) {
+      const entity = this.store.get(id);
+      if (!isFinished(entity)) continue;
+      const current = patches.get(id) ?? entity.finishes ?? {};
+      const next = withFinish({ ...entity, finishes: current } as typeof entity, slot, materialId);
+      if (next) patches.set(id, next);
+    }
+    if (!patches.size) return false;
+    const changed = [...patches].some(([id, next]) => {
+      const entity = this.store.get(id) as { finishes?: object } | undefined;
+      return JSON.stringify(entity?.finishes ?? {}) !== JSON.stringify(next);
+    });
+    if (!changed) return true;
+    const name = materialId ? this.material(materialId).name : null;
+    this.transact(label ?? (name ? `Finish with ${name}` : "Reset finish"), (tx) =>
+      patches.forEach((finishes, id) => tx.update(id, { finishes } as Partial<WallEntity>)),
+    );
+    return true;
+  }
+
+  /**
+   * Changes a material's look or name, for every surface and wall layer using it, as one undo step (a
+   * library material is copied in first). Pass a `mergeKey` for rapid edits like dragging a colour.
+   * Returns false for values out of range.
+   */
+  updateMaterial(
+    id: string,
+    patch: Partial<Omit<MaterialEntity, "id" | "kind">>,
+    label: string,
+    mergeKey?: string,
+  ): boolean {
+    const next: MaterialEntity = {
+      ...this.material(id),
+      ...patch,
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      id,
+      kind: "Material",
+    };
+    if (invalidMaterial(next)) return false;
+    this.transact(label, (tx) => tx.put(next), { mergeKey });
+    return true;
+  }
+
+  /**
+   * Copies a material ("Sage green paint copy") and puts the copy on the given surfaces, so it can change
+   * without touching the others. Returns the copy.
+   */
+  duplicateMaterial(id: string, targets: readonly FinishTarget[]): MaterialEntity {
+    const source = this.material(id);
+    const names = new Set(this.materialChoices().map((m) => m.name));
+    let name = `${source.name} copy`;
+    for (let n = 2; names.has(name); n++) name = `${source.name} copy ${n}`;
+    const copy: MaterialEntity = { ...source, id: createId("material"), name };
+    this.transact("Duplicate material", (tx) => {
+      tx.put(copy);
+      for (const { id: target, slot } of targets) {
+        const entity = tx.get(target);
+        if (!isFinished(entity)) continue;
+        const finishes = withFinish(entity, slot, copy.id);
+        if (finishes) tx.update(target, { finishes } as Partial<WallEntity>);
+      }
+    });
+    return copy;
+  }
+
+  /**
+   * What a paint click at a screen point would paint on the active level: a wall face (with `wholeRoom`,
+   * every wall face in the room it looks into), a room's floor, a roof's covering or a stair's treads.
+   */
+  paintTargetAt(clientX: number, clientY: number, wholeRoom = false): PaintTarget | null {
+    const hit = this.pick(clientX, clientY);
+    const entity = hit ? this.store.get(hit.id) : undefined;
+    if (!hit || !entity) return null;
+    const single = (slot: FinishSlot, label: string): PaintTarget => ({
+      id: entity.id,
+      targets: [{ id: entity.id, slot }],
+      label,
+      current: this.shownFinish({ id: entity.id, slot })?.material ?? "generic",
+    });
+    if (isRoom(entity)) return single("floor", `${entity.name} floor`);
+    if (isRoof(entity)) return single("covering", `${entity.name} covering`);
+    if (isStair(entity)) return single("treads", `${entity.name} treads`);
+    if (!isWall(entity)) return null;
+    const frame = wallFrame(entity);
+    const [along, across] = toLocal(frame, [hit.point[0], hit.point[1]]);
+    const side: WallSide = across >= (frame.left - frame.right) / 2 ? "left" : "right";
+    const stretch = this.faceStretches(entity.id, side).find((s) => along >= s.from - 1 && along <= s.to + 1);
+    const room = stretch?.room ? this.store.get(stretch.room) : undefined;
+    const current = this.shownFinish({ id: entity.id, slot: side })?.material ?? "generic";
+    if (wholeRoom && isRoom(room))
+      return {
+        id: entity.id,
+        targets: [{ id: room.id, slot: "walls" }],
+        label: `every wall in ${room.name}`,
+        current: room.finishes?.walls ?? current,
+      };
+    const rooms = this.faceRooms(entity.id, side);
+    const where = rooms.length ? `${rooms.join(" and ")} side` : "outside face";
+    return {
+      id: entity.id,
+      targets: [{ id: entity.id, slot: side }],
+      label: `${entity.name}, ${where}`,
+      current,
+    };
+  }
+
+  /** Sets the paint tool's material. */
+  setPaintMaterial(id: string): void {
+    this.paintMaterial.set(id);
+  }
+
   // ── Roofs ─────────────────────────────────────────────────────
 
   /**
@@ -1649,6 +1891,20 @@ export class Editor {
     }
   }
 
+  /**
+   * Commit hook, run last: copies into the document any library material that a wall type's layers or a
+   * surface's finish started naming in this transaction, so the document carries every material it uses.
+   */
+  private keepMaterials(tx: Transaction<HouseEntity>): void {
+    const named = new Set<string>();
+    for (const { after } of tx.changes()) if (after) for (const id of materialIdsIn(after)) named.add(id);
+    for (const id of named) {
+      if (isMaterial(tx.get(id))) continue;
+      const library = libraryMaterial(id);
+      if (library) tx.put(library);
+    }
+  }
+
   updateProject(patch: Partial<Omit<ProjectEntity, "id" | "kind">>, label: string): void {
     this.transact(label, (tx) => tx.update(PROJECT_ID, patch));
   }
@@ -1768,6 +2024,7 @@ export class Editor {
     const drawing = buildPlanDrawing({
       walls,
       types: new Map(this.wallTypes().map((t) => [t.id, t])),
+      materials: (id) => this.material(id),
       outlines,
       openings: this.openings().filter((o) => ids.has(o.host)),
       cuts: this.sync.cuts,
@@ -2072,7 +2329,8 @@ export class Editor {
       this.tool.onDrag?.(p);
     } else if (!this.pointer?.moved) {
       // Hover feedback, skipped while orbiting or panning.
-      const hit = this.tool.id === "select" ? this.pick(e.clientX, e.clientY) : null;
+      const picks = this.tool.id === "select" || this.tool.id === "paint";
+      const hit = picks ? this.pick(e.clientX, e.clientY) : null;
       this.setHover(hit?.id ?? null);
       this.lastHover = p;
       this.tool.onHover?.(p);
@@ -2130,6 +2388,7 @@ export class Editor {
       m: () => this.setTool("dimension"),
       r: () => this.setTool("roof"),
       s: () => this.setTool("stair"),
+      k: () => this.setTool("paint"),
       p: () => this.togglePlan(),
       f: () => this.frame(),
       pageup: () => this.stepLevel(1),

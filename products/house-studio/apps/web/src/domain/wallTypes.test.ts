@@ -1,6 +1,7 @@
 import { parseDocument } from "@keystone/doc-model";
 import { describe, expect, it } from "vitest";
 import { prepareDocument } from "./document";
+import { MATERIAL_LIBRARY } from "./materials";
 import {
   createProject,
   createWall,
@@ -21,7 +22,6 @@ import {
   libraryWallType,
   matchesType,
   variantFor,
-  WALL_MATERIALS,
   WALL_TYPE_LIBRARY,
   wallMaterial,
   wallTypeThickness,
@@ -39,7 +39,7 @@ const newId = () => `t${++ids}`;
 describe("wall type library", () => {
   it("has unique ids, known materials and a 200 mm generic default", () => {
     expect(new Set(WALL_TYPE_LIBRARY.map((t) => t.id)).size).toBe(WALL_TYPE_LIBRARY.length);
-    const materials = new Set(WALL_MATERIALS.map((m) => m.id));
+    const materials = new Set(MATERIAL_LIBRARY.map((m) => m.id));
     for (const type of WALL_TYPE_LIBRARY) {
       expect(type.kind).toBe("WallType");
       expect(type.layers.length).toBeGreaterThan(0);

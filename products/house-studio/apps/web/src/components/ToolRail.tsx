@@ -57,6 +57,13 @@ export function ToolRail() {
         onClick={() => editor.setTool("stair")}
       />
       <ToolButton
+        icon="paint"
+        label="Paint"
+        shortcut="K"
+        active={state.tool === "paint"}
+        onClick={() => editor.setTool("paint")}
+      />
+      <ToolButton
         icon="cube"
         label="Block"
         shortcut="B"

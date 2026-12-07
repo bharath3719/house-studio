@@ -1,47 +1,9 @@
 import { formatLength, parseLength, type UnitSystem } from "../units";
-import type { HouseEntity, WallEntity, WallLayer, WallTypeEntity } from "./schema";
+import { wallMaterial, type MaterialLookup } from "./materials";
+import type { HouseEntity, MaterialEntity, WallEntity, WallLayer, WallTypeEntity } from "./schema";
 
-/**
- * How a layer is drawn in the plan. `solid` is plain poché (generic walls look as they always did);
- * `finish` is a light fill for plaster, render and boards; `air` is left empty.
- */
-export type LayerHatch =
-  "solid" | "brick" | "block" | "concrete" | "insulation" | "timber" | "finish" | "air";
-
-/**
- * A material a wall layer is made of. Built in until M2 brings document materials; layers store
- * the id, so these can map onto real materials later.
- */
-export interface WallMaterial {
-  readonly id: string;
-  readonly name: string;
-  /** Colour of the material where a wall shows it: its faces, free ends and reveals. */
-  readonly color: string;
-  /** Darker colour for the wall's top, which reads like a section cut from above. */
-  readonly cut: string;
-  readonly hatch: LayerHatch;
-}
-
-export const WALL_MATERIALS: readonly WallMaterial[] = [
-  { id: "generic", name: "Generic", color: "#efebe4", cut: "#c9c2b6", hatch: "solid" },
-  { id: "render", name: "Render", color: "#ece5d8", cut: "#cbc2b1", hatch: "finish" },
-  { id: "plaster", name: "Plaster", color: "#f3f0ea", cut: "#d4cec3", hatch: "finish" },
-  { id: "plasterboard", name: "Plasterboard", color: "#f5f3ef", cut: "#d8d4cc", hatch: "finish" },
-  { id: "brick", name: "Brick", color: "#b3664b", cut: "#8c4b36", hatch: "brick" },
-  { id: "block", name: "Blockwork", color: "#b6b3ab", cut: "#8e8b84", hatch: "block" },
-  { id: "concrete", name: "Concrete", color: "#aeaca6", cut: "#85837e", hatch: "concrete" },
-  { id: "insulation", name: "Insulation", color: "#ecd77c", cut: "#c9b257", hatch: "insulation" },
-  { id: "timber", name: "Timber studs", color: "#cfac76", cut: "#a68655", hatch: "timber" },
-  { id: "cladding", name: "Timber cladding", color: "#a97a4c", cut: "#835d38", hatch: "timber" },
-  { id: "air", name: "Air gap", color: "#57524b", cut: "#6f6961", hatch: "air" },
-];
-
-const MATERIALS = new Map(WALL_MATERIALS.map((m) => [m.id, m]));
-
-/** The material with this id; unknown ids (from a newer file, say) fall back to generic. */
-export function wallMaterial(id: string): WallMaterial {
-  return MATERIALS.get(id) ?? MATERIALS.get("generic")!;
-}
+export type { LayerHatch } from "./schema";
+export { wallMaterial } from "./materials";
 
 /** Thinnest layer a type may have, mm. */
 export const MIN_LAYER_THICKNESS = 1;
@@ -133,7 +95,7 @@ export function invalidLayers(layers: readonly WallLayer[], minTotal: number): s
 export interface LayerBand {
   /** Index of the layer in its type, exterior first. */
   readonly index: number;
-  readonly material: WallMaterial;
+  readonly material: MaterialEntity;
   /** From the band's right edge to its left edge, mm, with `v0 < v1`. */
   readonly v0: number;
   readonly v1: number;
@@ -142,12 +104,14 @@ export interface LayerBand {
 /**
  * Where each layer sits across a wall: from its right face (`v = -right`) to its left face
  * (`v = left`). The first (exterior) layer is on the right face unless the wall is flipped. If the
- * wall's thickness doesn't match its type (it always should), the layers are scaled to fit.
+ * wall's thickness doesn't match its type (it always should), the layers are scaled to fit. Materials
+ * come from `material` (the document's), else the library.
  */
 export function layerBands(
   wall: Pick<WallEntity, "thickness" | "flipped">,
   offsets: { readonly left: number; readonly right: number },
   type: Pick<WallTypeEntity, "layers"> | undefined,
+  material: MaterialLookup = wallMaterial,
 ): LayerBand[] {
   const layers = type?.layers.length ? type.layers : [{ material: "generic", thickness: wall.thickness }];
   const total = wallTypeThickness({ layers });
@@ -158,20 +122,21 @@ export function layerBands(
   let v = 0 - offsets.right;
   ordered.forEach(({ layer, index }, i) => {
     const v1 = i === ordered.length - 1 ? offsets.left : v + layer.thickness * k;
-    bands.push({ index, material: wallMaterial(layer.material), v0: v, v1 });
+    bands.push({ index, material: material(layer.material), v0: v, v1 });
     v = v1;
   });
   return bands;
 }
 
-/** The materials a wall shows on its right and left faces. */
+/** The materials a wall's type puts on its right and left faces (its outer layers). */
 export function faceMaterials(
   wall: Pick<WallEntity, "flipped">,
   type: Pick<WallTypeEntity, "layers"> | undefined,
-): { right: WallMaterial; left: WallMaterial } {
+  material: MaterialLookup = wallMaterial,
+): { right: MaterialEntity; left: MaterialEntity } {
   const layers = type?.layers ?? [];
-  const exterior = wallMaterial(layers[0]?.material ?? "generic");
-  const interior = wallMaterial(layers.at(-1)?.material ?? "generic");
+  const exterior = material(layers[0]?.material ?? "generic");
+  const interior = material(layers.at(-1)?.material ?? "generic");
   return wall.flipped ? { right: interior, left: exterior } : { right: exterior, left: interior };
 }
 

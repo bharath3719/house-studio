@@ -1,6 +1,7 @@
 import { createId, type Entity, type Schema } from "@keystone/doc-model";
 import type { Vec2 } from "@keystone/geometry";
 import type { UnitSystem } from "../units";
+import { ensureMaterials } from "./materials";
 import { DEFAULT_WALL_TYPE_ID, ensureWallTypes, libraryWallType, wallTypeThickness } from "./wallTypes";
 
 export type { Vec2 };
@@ -54,7 +55,74 @@ export interface BlockEntity extends Entity {
  */
 export type WallJustify = "left" | "center" | "right";
 
-/** One layer of a wall type: a material (see `wallTypes.ts`) and how thick it is. */
+/**
+ * How a material is drawn where the plan cuts a wall layer of it. `solid` is plain poché (generic walls
+ * look as they always did); `finish` is a light fill for plaster, render, boards and tiles; `air` is
+ * left empty.
+ */
+export type LayerHatch =
+  "solid" | "brick" | "block" | "concrete" | "insulation" | "timber" | "finish" | "air";
+
+/** What a material is, for grouping in the picker. `core` materials sit inside walls (insulation, studs, air). */
+export type MaterialCategory =
+  "paint" | "plaster" | "tile" | "wood" | "stone" | "masonry" | "concrete" | "metal" | "roofing" | "core";
+
+/**
+ * How a material's surface is laid out: one colour (`plain`), a grid (`tiles`), courses offset by half
+ * (`brick`), boards with staggered ends (`planks`), courses of random lengths (`stone`), lapped courses
+ * (`roofTiles`) or panels between raised ribs (`seams`). See `materialPatterns.ts`.
+ */
+export type MaterialPattern = "plain" | "tiles" | "brick" | "planks" | "stone" | "roofTiles" | "seams";
+
+/**
+ * A finish or building material: how it looks (a PBR colour, roughness and metalness, and a pattern of
+ * units such as tiles, bricks or boards) and how it's drawn when a wall layer of it is cut. Surfaces and
+ * wall layers refer to materials by id, so editing one changes every surface using it. See ADR 0007.
+ */
+export interface MaterialEntity extends Entity {
+  readonly kind: "Material";
+  readonly name: string;
+  readonly category: MaterialCategory;
+  /** Base colour, e.g. "#c49a6c". */
+  readonly color: string;
+  /** 0 (mirror) to 1 (matte). */
+  readonly roughness: number;
+  /** 0 (dielectric) to 1 (metal). */
+  readonly metalness: number;
+  readonly pattern: MaterialPattern;
+  /**
+   * One unit of the pattern, mm, along the surface and up it (or across a floor): a tile, a brick, a
+   * board's length and width, a roof tile's width and course height, a metal panel's width. For `plain`,
+   * the size of the texture's speckle repeat.
+   */
+  readonly patternSize: readonly [number, number];
+  /** Gap between units (grout, mortar, the rib of a seam), mm. 0 for none. */
+  readonly jointWidth: number;
+  readonly jointColor: string;
+  /** How much units differ in tone, 0 (identical) to 1. */
+  readonly variation: number;
+  readonly hatch: LayerHatch;
+}
+
+/** A wall's own finishes on each face; a face without one takes its room's, else its type's layer. */
+export interface WallFinishes {
+  readonly left?: string;
+  readonly right?: string;
+}
+/** A room's floor, ceiling, and the finish of every wall face inside it. */
+export interface RoomFinishes {
+  readonly floor?: string;
+  readonly ceiling?: string;
+  readonly walls?: string;
+}
+export interface RoofFinishes {
+  readonly covering?: string;
+}
+export interface StairFinishes {
+  readonly treads?: string;
+}
+
+/** One layer of a wall type: a material (see `materials.ts`) and how thick it is. */
 export interface WallLayer {
   readonly material: string;
   /** mm. */
@@ -96,6 +164,8 @@ export interface WallEntity extends Entity {
   readonly justify: WallJustify;
   /** False: the type's first (exterior) layer is on the right face, looking from start to end. True: on the left. */
   readonly flipped: boolean;
+  /** Finishes painted on its faces, by material id (ADR 0007). Absent in documents from before v9. */
+  readonly finishes?: WallFinishes;
 }
 
 /** Which end of an opening a door hangs from, towards the host wall's start or end. */
@@ -144,6 +214,8 @@ export interface RoomEntity extends Entity {
   readonly point: Vec2;
   /** Height of the ceiling above the level's floor, mm. */
   readonly ceilingHeight: number;
+  /** Floor, ceiling and wall finishes, by material id; unset ones show the defaults (ADR 0007). */
+  readonly finishes?: RoomFinishes;
 }
 
 /** A wall outline corner: where a face meets the neighbouring wall's face (or the square end). */
@@ -221,6 +293,8 @@ export interface RoofEntity extends Entity {
   readonly thickness: number;
   /** Height above the level's floor where the roof's underside meets the outline (the wall plate), mm. */
   readonly baseHeight: number;
+  /** The covering's material, by id; unset shows the default (ADR 0007). */
+  readonly finishes?: RoofFinishes;
 }
 
 /** The plan shapes a stair can take: one flight, or two with a landing between them. */
@@ -253,11 +327,14 @@ export interface StairEntity extends Entity {
   readonly split: number;
   /** U: the gap between the two flights, mm. */
   readonly gap: number;
+  /** The treads' material, by id; unset shows the default (ADR 0007). */
+  readonly finishes?: StairFinishes;
 }
 
 export type HouseEntity =
   | ProjectEntity
   | LevelEntity
+  | MaterialEntity
   | WallTypeEntity
   | BlockEntity
   | WallEntity
@@ -338,7 +415,10 @@ export const HOUSE_SCHEMA: Schema = {
   // v5 document becomes a generic type, so walls keep their shape (ADR 0004).
   // v7 (M2 slice 1): adds Roof entities; v6 documents have none, so they upgrade unchanged (ADR 0005).
   // v8 (M2 slice 2): adds Stair entities; v7 documents have none, so they upgrade unchanged (ADR 0006).
-  version: 8,
+  // v9 (M2 slice 3): adds Material entities and finishes on walls, rooms, roofs and stairs. The built-in
+  // layer materials keep their ids as library materials, so v8 documents copy in the ones their wall
+  // types use and otherwise load unchanged (ADR 0007).
+  version: 9,
   migrations: {
     1: (doc) => doc,
     2: (doc) => doc,
@@ -355,6 +435,7 @@ export const HOUSE_SCHEMA: Schema = {
     5: (doc) => ({ ...doc, entities: ensureWallTypes(doc.entities as HouseEntity[]) }),
     6: (doc) => doc,
     7: (doc) => doc,
+    8: (doc) => ({ ...doc, entities: ensureMaterials(doc.entities as HouseEntity[]) }),
   },
 };
 
@@ -363,6 +444,7 @@ export const isRoom = (e: Entity | undefined): e is RoomEntity => e?.kind === "R
 export const isBlock = (e: Entity | undefined): e is BlockEntity => e?.kind === "Block";
 export const isWall = (e: Entity | undefined): e is WallEntity => e?.kind === "Wall";
 export { isWallType } from "./wallTypes";
+export { isMaterial } from "./materials";
 export const isOpening = (e: Entity | undefined): e is OpeningEntity => e?.kind === "Opening";
 export const isRoof = (e: Entity | undefined): e is RoofEntity => e?.kind === "Roof";
 export const isStair = (e: Entity | undefined): e is StairEntity => e?.kind === "Stair";
@@ -407,6 +489,7 @@ export function createRoom(
     level: init.level,
     point: init.point,
     ceilingHeight: init.ceilingHeight ?? LEVEL_DEFAULTS.height - LEVEL_DEFAULTS.slabThickness,
+    ...(init.finishes ? { finishes: init.finishes } : {}),
   };
 }
 
@@ -444,6 +527,7 @@ export function createWall(
     height: init.height ?? WALL_DEFAULTS.height,
     justify: init.justify ?? WALL_DEFAULTS.justify,
     flipped: init.flipped ?? false,
+    ...(init.finishes ? { finishes: init.finishes } : {}),
   };
 }
 
@@ -491,6 +575,7 @@ export function createRoof(
     overhang: init.overhang ?? ROOF_DEFAULTS.overhang,
     thickness: init.thickness ?? ROOF_DEFAULTS.thickness,
     baseHeight: init.baseHeight ?? WALL_DEFAULTS.height,
+    ...(init.finishes ? { finishes: init.finishes } : {}),
   };
 }
 
@@ -512,6 +597,7 @@ export function createStair(
     going: init.going ?? STAIR_DEFAULTS.going,
     split: init.split ?? Math.ceil(init.risers / 2),
     gap: init.gap ?? STAIR_DEFAULTS.gap,
+    ...(init.finishes ? { finishes: init.finishes } : {}),
   };
 }
 
@@ -561,7 +647,7 @@ export function ensureProject(entities: readonly HouseEntity[]): HouseEntity[] {
         : e,
     );
   if (!kept.some(isProject)) extra.unshift(createProject());
-  return ensureWallTypes([...extra, ...kept]);
+  return ensureMaterials(ensureWallTypes([...extra, ...kept]));
 }
 
 /** "Block 3" if "Block 1" and "Block 2" exist. */

@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-07 (M2 slice 2: stairs and slab openings)
+Status: Draft · Last updated: 2026-12-07 (M2 slice 3: materials)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -119,7 +119,7 @@ Design in [ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md)
 
 **Verified:** 269 unit tests (12 new: the type library and layer rules, layer bands with flipping and scaling, face materials, variants and reuse, the v5 migration in metric and imperial, load repair of missing types and mismatched thicknesses; layered wall meshes stay closed with the right volume at joins and openings, both ways round; one hatched band per layer around a door in the plan) and 15 Playwright tests (2 new: pick a layered type for a room, edit a layer for every wall, vary one wall's thickness, flip, undo, redo and reload; the tool's type for new walls, a clockwise room with brick still outside, and a tool thickness that draws with a variant). Checked by eye in Chrome on WebGPU, light and dark, from screenshots of a fresh browser: a brick cavity house with a stud partition, a door and two windows, in split, plan close-up and 3D, and the Layers panel. A real autosaved v5 document loaded through the migration with no errors.
 
-**Not yet:** no layer priorities at joins: each wall's layers run to its join line, so they line up at a corner only when both walls have the same layers the same way round (mixed types meet band against band); variants can pile up, and there is no list of the project's types or a way to delete unused ones; materials are built in until M2 materials; walls lower than the plan cut are outlines without layers; only one wall type per wall (no stacked or sloped walls). Not checked by eye: the WebGL2 fallback, Safari, Firefox.
+**Not yet:** no layer priorities at joins: each wall's layers run to its join line, so they line up at a corner only when both walls have the same layers the same way round (mixed types meet band against band); variants can pile up, and there is no list of the project's types or a way to delete unused ones; materials were built in until M2 slice 3; walls lower than the plan cut are outlines without layers; only one wall type per wall (no stacked or sloped walls). Not checked by eye: the WebGL2 fallback, Safari, Firefox.
 
 ### Demo run ✔ (2026-12-06)
 
@@ -231,6 +231,60 @@ Checked by eye in the built-in browser on WebGPU, dark and light:
 - Stairs aren't checked against walls, doors or each other once placed.
 
 Not checked by eye: the WebGL2 fallback, Safari, Firefox, imperial units.
+
+### Slice 3: Materials ✔ (2026-12-07)
+
+Design in [ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md): materials are document entities with procedural PBR textures, and walls, rooms, roofs and stairs get finishes.
+
+- `Material` entity: name, category, colour, roughness, metalness, a pattern (plain, tiles, brick, boards, coursed stone, roof tiles, standing seam) with its unit size, joint width and colour, tone variation between units, and a plan hatch. Document schema v9: v8 loads with the layer materials it uses copied in.
+- A starter library of 36 materials in code, copied into the document when first used (the `keepMaterials` commit hook, last after `keepRoofs`):
+  - The eleven layer materials from ADR 0004, under the same ids.
+  - Seven paints, five tiles, three wood floors, four stones, polished concrete, zinc and steel, and three roof coverings.
+- Finishes:
+  - Walls: each face. Rooms: floor, ceiling and walls (every wall face in the room). Roofs: covering. Stairs: treads.
+  - Unset slots show a default: oak floors and treads, white ceilings, clay roof tiles, and wall faces their type's outer layer.
+  - A wall face takes its own finish, else its room's wall finish, else its type's layer. A face that runs into two rooms past a T join is split where the other wall meets it, from the stretches the room tracing records; nothing about the split is stored.
+- Textures are made in the browser: each pattern is laid out by seeded, pure code (`domain/materialPatterns.ts`) and painted to a canvas as a colour map, with a normal map from its joints and grain. Every mesh gets world-scale UVs from `planarUVs` in `@keystone/geometry`, so a 600 mm tile is 600 mm everywhere and roof tiles run up the slope. No image files and no WASM.
+- Inspector: a Finishes panel for a selected wall (faces named by the room each looks into, or Outside), several walls (all faces), rooms, a roof or a stair.
+  - Each finish is one row: a swatch, the material and where it comes from (default, the room, the wall type). A click opens the picker, grouped by category with the likeliest categories for that surface first.
+  - Under the picker: Reset, and the material's name, colour, finish (matte, satin or gloss), pattern, unit size and joint colour, with how many surfaces and walls use it. Edits change every one of them; Duplicate makes a copy for just this surface.
+  - Wall layers pick from the same materials, grouped by category.
+- Paint tool (**K**): click a wall face, floor, roof or stair to finish it with the current material, in 3D or the plan. Shift-click a wall paints every wall in the room it faces; Alt-click picks up a material. The inspector shows the material and what a click would paint.
+- Wall meshes split their long faces at given stations into parts that stay closed; a split inside an opening joins the part before it.
+- Shared packages: `@keystone/geometry` gained `planarUVs`; `@keystone/ui` gained paint and chevron icons, and test ids on segmented controls and colour inputs.
+
+**Verified:** 371 unit tests and 20 Playwright tests.
+
+- 28 new unit tests:
+  - The library: unique ids, valid looks, the old layer ids, defaults present.
+  - Finish slots, setting and clearing them, defaults, `ensureMaterials` and usage counts.
+  - Face parts: corners carried round, gaps between rooms, merging and overlaps.
+  - Pattern layouts: deterministic, tile grids, brick bond on even courses, stone courses filling the repeat, bounded mosaics.
+  - Planar UVs on level, upright and sloping faces.
+  - Split wall faces closed with the right volume and part areas, with layers and a window; room spans at T joins; schema v9.
+- 1 new Playwright test:
+  - Room defaults, a tiled floor and sage walls, with undo and redo.
+  - A wall's faces named by their rooms, one from the room and one from the wall type.
+  - The paint tool on one face, Shift-click for a room's walls and Alt-click to pick up the floor tile, in the plan.
+  - Reset a face back to its room; the 3D meshes carrying the paints and the tile.
+  - Edit the tile's colour with undo and redo, rename it, share it with a second floor, duplicate it for that floor, and reload.
+
+Checked by eye in the built-in browser on WebGPU, dark theme, on the autosaved house from earlier slices (four levels, stairs and a gable roof):
+
+- Clay roof tiles on the roof, oak floorboards and treads, and the Finishes panel's defaults.
+- The floor picker (wood, tile and stone first), a grey porcelain floor, sage room walls on the inside faces only, and the material editor.
+- The paint tool naming its target and painting one outside face blue, kept through a reload.
+
+That check found and fixed one thing: a library material jumped to the front of its group once used, moving under the pointer; swatches now keep the library's order.
+
+**Not yet:**
+
+- No image-based textures, so no photo-real wood or stone; patterns are drawn, and there's no herringbone, hex or chevron tile.
+- No finishes on doors, windows, skirtings or the edges of floor slabs; gable panels take their wall's own face finish but not its room's; no finish on part of a face (a tiled splashback).
+- Materials can't be deleted, and unused ones stay in the document once copied in.
+- No texture rotation or offset per surface, and no displacement.
+
+Not checked by eye: the light theme, the WebGL2 fallback, Safari, Firefox, imperial units.
 
 ## M3: Import v1 + exports → **MVP, private beta**
 

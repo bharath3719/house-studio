@@ -66,7 +66,54 @@ function groupArea(mesh: WallMeshData, start: number, count: number): number {
   return sum;
 }
 
+/** Area of a group's triangles, in 3D. */
+function groupArea3d(mesh: WallMeshData, start: number, count: number): number {
+  let sum = 0;
+  for (let i = start; i < start + count; i += 3) {
+    const p = [0, 1, 2].map((k) => [0, 1, 2].map((c) => mesh.positions[(i + k) * 3 + c]!));
+    const [a, b, c] = p as [number[], number[], number[]];
+    const u = [b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!];
+    const v = [c[0]! - a[0]!, c[1]! - a[1]!, c[2]! - a[2]!];
+    sum +=
+      Math.hypot(
+        u[1]! * v[2]! - u[2]! * v[1]!,
+        u[2]! * v[0]! - u[0]! * v[2]!,
+        u[0]! * v[1]! - u[1]! * v[0]!,
+      ) / 2;
+  }
+  return sum;
+}
+
 describe("buildWallMesh", () => {
+  it("splits a face into parts at given stations, staying closed", () => {
+    const w = wall([0, 0], [6000, 0]);
+    const outline = solveWalls([w]).get(w.id)!;
+    const cut: OpeningCut = { id: "x", u0: 2500, u1: 3500, z0: 900, z1: 2100 };
+    const expected = area(outline.polygon) * w.height - 1000 * 200 * 1200;
+    for (const layers of [undefined, cavityBands(w, 0)]) {
+      // One left split falls in the window, so the window's column joins the part before it; one right
+      // split sits at the wall's end and changes nothing.
+      const mesh = buildWallMesh(w, outline, [cut], layers, {
+        left: [2000, 3000, 4000],
+        right: [1000, 6000],
+      });
+      expect(isClosedMesh(mesh.positions)).toBe(true);
+      expect(meshVolume(mesh.positions) / expected).toBeCloseTo(1, 4);
+      expectGroupsCover(mesh);
+      const faceArea = (side: "left" | "right", part: number) =>
+        mesh.groups
+          .filter((g) => g.surface.kind === "face" && g.surface.side === side && g.surface.part === part)
+          .reduce((sum, g) => sum + groupArea3d(mesh, g.start, g.count), 0);
+      expect(faceArea("right", 0)).toBeCloseTo(1000 * 2700, 0);
+      expect(faceArea("right", 1)).toBeCloseTo(5000 * 2700 - 1000 * 1200, 0);
+      expect(faceArea("right", 2)).toBe(0);
+      expect(faceArea("left", 0)).toBeCloseTo(2000 * 2700, 0);
+      expect(faceArea("left", 1)).toBeCloseTo(1500 * 2700 - 1000 * 1200, 0);
+      expect(faceArea("left", 2)).toBeCloseTo(500 * 2700, 0);
+      expect(faceArea("left", 3)).toBeCloseTo(2000 * 2700, 0);
+    }
+  });
+
   it("builds a plain wall as a closed box", () => {
     expect(expectSolid([wall([0, 0], [4000, 0])])).toBe(0);
   });
@@ -105,8 +152,8 @@ describe("buildWallMesh", () => {
     const mesh = buildWallMesh(w, outline, [cut]);
     expect(mesh.groups.map((g) => g.surface)).toEqual(
       expect.arrayContaining([
-        { kind: "face", side: "right" },
-        { kind: "face", side: "left" },
+        { kind: "face", side: "right", part: 0 },
+        { kind: "face", side: "left", part: 0 },
         { kind: "cut", band: 0 },
         { kind: "layer", band: 0 },
       ]),

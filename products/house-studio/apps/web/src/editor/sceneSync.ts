@@ -3,6 +3,7 @@ import type { Viewport } from "@keystone/engine-3d";
 import {
   extrudePolygon,
   extrudeRegion,
+  planarUVs,
   subtractPolygons,
   triangulate,
   triangulateRegion,
@@ -15,7 +16,6 @@ import {
   BufferGeometry,
   EdgesGeometry,
   Float32BufferAttribute,
-  FrontSide,
   Group,
   LineBasicMaterial,
   LineSegments,
@@ -26,6 +26,15 @@ import {
   type Object3D,
 } from "three";
 import { defaultCeilingHeight, levelAbove } from "../domain/levels";
+import {
+  cutColor,
+  faceParts,
+  FINISH_DEFAULTS,
+  isMaterial,
+  shownFinish,
+  type FaceParts,
+  type FaceStretch,
+} from "../domain/materials";
 import { openingModel, type PartMaterial } from "../domain/openingModel";
 import { openingsByHost, openingPlacement, resolveOpenings, type OpeningCut } from "../domain/openings";
 import { openingType } from "../domain/openingTypes";
@@ -62,16 +71,19 @@ import {
   type BlockEntity,
   type HouseEntity,
   type LevelEntity,
+  type MaterialEntity,
   type OpeningEntity,
   type RoofEntity,
   type RoomEntity,
   type StairEntity,
   type WallEntity,
+  type WallSide,
   type WallTypeEntity,
 } from "../domain/schema";
 import { buildWallMesh, type WallSurface } from "../domain/wallMesh";
 import { faceMaterials, isWallType, layerBands, type LayerBand } from "../domain/wallTypes";
-import { solveWallGraph, wallOffsets, wallsByLevel, type WallOutline } from "../domain/walls";
+import { solveWallGraph, wallLength, wallOffsets, wallsByLevel, type WallOutline } from "../domain/walls";
+import { FinishMaterials } from "./materialTextures";
 
 const noRaycast = () => {};
 
@@ -95,6 +107,8 @@ export interface SceneSource {
   walls(): WallEntity[];
   /** A wall type by id (the document's, or the starter library's). */
   wallType(id: string): WallTypeEntity | undefined;
+  /** A material by id: the document's, else the library's, else generic. */
+  material(id: string): MaterialEntity;
   openings(): OpeningEntity[];
   levels(): LevelEntity[];
   rooms(): RoomEntity[];
@@ -125,9 +139,14 @@ export interface StairInfo {
   readonly geometry: StairGeometry | null;
 }
 
+/** Gives a geometry world-scale texture coordinates (metres) from its positions and face normals. */
+function addUVs(geometry: BufferGeometry, positions: Float32Array, normals: Float32Array): void {
+  geometry.setAttribute("uv", new BufferAttribute(planarUVs(positions, normals), 2));
+}
+
 /**
  * A flat, upward-facing (or downward-facing) floor at height z, as a non-indexed mesh: a polygon, less
- * any openings cut through it (each piece left is triangulated with its holes).
+ * any openings cut through it (each piece left is triangulated with its holes). Textured in plan x and y.
  */
 function flatGeometry(
   polygon: readonly Vec2[],
@@ -159,6 +178,7 @@ function flatGeometry(
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
   geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+  addUVs(geometry, positions, normals);
   geometry.computeBoundingSphere();
   return geometry;
 }
@@ -244,20 +264,14 @@ export class SceneSync {
     transparent: true,
     opacity: 0.6,
   });
-  /** Roof covering, the soffit underneath, and the fascias and verges around its edge. */
-  private readonly roofMaterials: Record<RoofSurface, MeshStandardMaterial> = {
-    top: new MeshStandardMaterial({ color: "#8c5a46", roughness: 0.85, metalness: 0 }),
+  /** The soffit under a roof and the fascias and verges around its edge (the covering is a finish). */
+  private readonly roofMaterials: Record<Exclude<RoofSurface, "top">, MeshStandardMaterial> = {
     under: new MeshStandardMaterial({ color: "#e9e4da", roughness: 0.9, metalness: 0 }),
     edge: new MeshStandardMaterial({ color: "#f3f1ec", roughness: 0.7, metalness: 0 }),
   };
-  /** Stair treads and landing tops, and the rest of a stair's body. */
-  private readonly stairMaterials: Record<StairSurface, MeshStandardMaterial> = {
-    tread: new MeshStandardMaterial({ color: "#b48a5f", roughness: 0.7, metalness: 0 }),
-    body: new MeshStandardMaterial({ color: "#ebe7df", roughness: 0.9, metalness: 0 }),
-  };
-  /** Room floors, including ones traced mid-edit that have no room yet. */
-  private readonly floorMaterial = new MeshStandardMaterial({
-    color: "#e3dccf",
+  /** A stair's body under its treads (the treads are a finish). */
+  private readonly stairBodyMaterial = new MeshStandardMaterial({
+    color: "#ebe7df",
     roughness: 0.9,
     metalness: 0,
   });
@@ -267,13 +281,13 @@ export class SceneSync {
     new MeshStandardMaterial({ color: "#d3ccc0", roughness: 0.95, metalness: 0 }),
     new MeshStandardMaterial({ color: "#a39c90", roughness: 0.95, metalness: 0 }),
   ];
-  /** Ceilings face down only, so they hide nothing when looking in from above. */
-  private readonly ceilingMaterial = new MeshStandardMaterial({
-    color: "#f7f5f0",
-    roughness: 0.95,
-    metalness: 0,
-    side: FrontSide,
-  });
+  /**
+   * Finishes (wall faces and layers, floors, ceilings, roof coverings, treads), one textured material per
+   * material id. Ceilings face down only (front side), so they hide nothing when looking in from above.
+   */
+  private readonly finishes = new FinishMaterials();
+  /** Where rooms touch each wall face, by `wallId:side`, as last traced. */
+  private stretchMap: ReadonlyMap<string, FaceStretch[]> = new Map();
   /** Last built inputs per wall, opening, room floor and roof, to skip rebuilding unchanged ones. */
   private readonly wallKeys = new Map<string, string>();
   private readonly openingKeys = new Map<string, string>();
@@ -336,6 +350,31 @@ export class SceneSync {
     return this.footprintMap.get(levelId) ?? [];
   }
 
+  /** Where rooms touch a wall face, along the wall from its start (none: the face is outside). */
+  faceStretches(wallId: string, side: WallSide): readonly FaceStretch[] {
+    return this.stretchMap.get(`${wallId}:${side}`) ?? [];
+  }
+
+  /**
+   * The ids of the materials an object's mesh shows, in the order its parts were built: for tests to
+   * check that a finish reached the 3D view.
+   */
+  meshMaterials(id: string): string[] {
+    const names: string[] = [];
+    this.viewport.get(id)?.traverse((node) => {
+      const mesh = node as Mesh;
+      if (!mesh.isMesh || node.userData.helper) return;
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+        if (m.name && !names.includes(m.name)) names.push(m.name);
+    });
+    return names;
+  }
+
+  /** The textured material for a material id. */
+  private finish(id: string): MeshStandardMaterial {
+    return this.finishes.get(this.source.material(id));
+  }
+
   /** Shows only the levels the predicate accepts. */
   setVisibleLevels(visible: (levelId: string) => boolean): void {
     this.visible = visible;
@@ -353,7 +392,11 @@ export class SceneSync {
     let levelsChanged = false;
     for (const { id, before, after } of changes) {
       if (isLevel(before) || isLevel(after)) levelsChanged = true;
-      else if (isWallType(before) || isWallType(after)) modelChanged = true;
+      else if (isMaterial(before) || isMaterial(after)) {
+        // Textures update in place; walls rebuild for their cut colours, and the plan for hatches.
+        this.finishes.refresh(this.source.material(id));
+        modelChanged = true;
+      } else if (isWallType(before) || isWallType(after)) modelChanged = true;
       else if (isWall(before) || isWall(after) || isOpening(before) || isOpening(after)) modelChanged = true;
       else if (isRoom(before) || isRoom(after)) modelChanged = true;
       else if (isRoof(before) || isRoof(after)) modelChanged = true;
@@ -428,6 +471,27 @@ export class SceneSync {
       plans.set(level, plan.rooms);
       footprints.set(level, plan.footprints);
     }
+    // Which room each traced area is, and so which room each stretch of wall face looks into.
+    const rooms = this.source.rooms();
+    const roomsById = new Map(rooms.map((r) => [r.id, r]));
+    const matches = new Map<string, readonly (string | undefined)[]>();
+    const stretches = new Map<string, FaceStretch[]>();
+    for (const level of levels) {
+      const faces = plans.get(level.id) ?? [];
+      const onLevel = rooms.filter((r) => r.level === level.id);
+      const { byFace } = matchRooms(faces, onLevel, (id) => this.roomMemory.get(id));
+      matches.set(level.id, byFace);
+      faces.forEach((face, f) => {
+        for (const span of face.spans) {
+          const key = `${span.wall}:${span.side}`;
+          const list = stretches.get(key) ?? [];
+          list.push({ from: span.from, to: span.to, room: byFace[f] ?? null });
+          stretches.set(key, list);
+        }
+      });
+    }
+    this.stretchMap = stretches;
+
     const byHost = openingsByHost(openings);
     const cuts = new Map<string, OpeningCut>();
     const conflicts = new Set<string>();
@@ -447,6 +511,17 @@ export class SceneSync {
       resolved.cuts.forEach((c) => cuts.set(c.id, c));
       resolved.conflicts.forEach((id) => conflicts.add(id));
       const type = this.source.wallType(wall.typeId);
+      const lookup = (id: string) => this.source.material(id);
+      const bands = layerBands(wall, wallOffsets(wall), type, lookup);
+      const typeFaces = faceMaterials(wall, type, lookup);
+      const length = wallLength(wall);
+      // Each face: the wall's own finish, else the finish of the room it looks into, else its layer.
+      const parts = (side: WallSide): FaceParts =>
+        faceParts(stretches.get(`${wall.id}:${side}`) ?? [], length, (room) => {
+          const roomFinish = room ? roomsById.get(room)?.finishes?.walls : undefined;
+          return wall.finishes?.[side] ?? roomFinish ?? typeFaces[side].id;
+        });
+      const faceFinishes = { left: parts("left"), right: parts("right") };
       const key = outline
         ? [
             wall.start,
@@ -456,6 +531,8 @@ export class SceneSync {
             wall.height,
             wall.flipped,
             JSON.stringify(type?.layers ?? null),
+            JSON.stringify(faceFinishes),
+            bands.map((b) => b.material.color),
             outline.polygon.flat(),
             outline.startJoint,
             outline.endJoint,
@@ -469,15 +546,17 @@ export class SceneSync {
         this.disposeObject(wall.id);
         continue;
       }
-      const bands = layerBands(wall, wallOffsets(wall), type);
-      const mesh = buildWallMesh(wall, outline, resolved.cuts, bands);
+      const mesh = buildWallMesh(wall, outline, resolved.cuts, bands, {
+        left: faceFinishes.left.splits,
+        right: faceFinishes.right.splits,
+      });
       const geometry = new BufferGeometry();
       geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
       geometry.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
-      const faces = faceMaterials(wall, type);
+      addUVs(geometry, mesh.positions, mesh.normals);
       const materials: Material[] = [];
       for (const group of mesh.groups) {
-        const material = this.wallSurfaceMaterial(group.surface, faces, bands);
+        const material = this.wallSurfaceMaterial(group.surface, faceFinishes, bands);
         let index = materials.indexOf(material);
         if (index < 0) index = materials.push(material) - 1;
         geometry.addGroup(group.start, group.count, index);
@@ -562,18 +641,20 @@ export class SceneSync {
       const above = levelAbove(levels, info.level);
       if (above) push(floorOpenings, above.id, info.geometry.outline);
     }
-    this.syncRooms(levels, plans, footprints, floorOpenings, ceilingOpenings);
+    this.syncRooms(levels, plans, matches, footprints, floorOpenings, ceilingOpenings);
     this.syncRoofs(walls, elevations, footprints);
     this.applyVisibility();
   }
 
   /**
-   * Matches traced areas to rooms, then builds floors, ceilings and slabs per level, with the openings
-   * stairs cut in each level's floor and in its rooms' ceilings.
+   * Builds floors, ceilings and slabs per level for the traced areas (matched to rooms in `matches`),
+   * in each room's floor and ceiling finishes, with the openings stairs cut in each level's floor and in
+   * its rooms' ceilings.
    */
   private syncRooms(
     levels: readonly LevelEntity[],
     plans: ReadonlyMap<string, RoomFace[]>,
+    matches: ReadonlyMap<string, readonly (string | undefined)[]>,
     footprints: ReadonlyMap<string, Vec2[][]>,
     floorOpenings: ReadonlyMap<string, Vec2[][]>,
     ceilingOpenings: ReadonlyMap<string, Vec2[][]>,
@@ -584,16 +665,17 @@ export class SceneSync {
     for (const level of levels) {
       const faces = plans.get(level.id) ?? [];
       const onLevel = rooms.filter((r) => r.level === level.id);
-      const match = matchRooms(faces, onLevel, (id) => this.roomMemory.get(id));
+      const byFace = matches.get(level.id) ?? [];
       const loose: RoomFace[] = [];
-      const ceilings: { polygon: Vec2[]; height: number }[] = [];
+      const ceilings: { polygon: Vec2[]; height: number; material: string }[] = [];
       const openings = floorOpenings.get(level.id) ?? [];
       faces.forEach((face, f) => {
-        const room = onLevel.find((r) => r.id === match.byFace[f]);
+        const room = onLevel.find((r) => r.id === byFace[f]);
         infos.push({ ...face, id: room?.id ?? null, name: room?.name ?? "Room", level: level.id });
         ceilings.push({
           polygon: face.polygon,
           height: room?.ceilingHeight ?? defaultCeilingHeight(levels, level.id),
+          material: room ? shownFinish(room, "ceiling")! : FINISH_DEFAULTS.ceiling,
         });
         if (!room) {
           loose.push(face);
@@ -602,10 +684,15 @@ export class SceneSync {
         this.roomMemory.set(room.id, { sides: face.sides, area: face.area });
         floors.add(room.id);
         this.objectLevels.set(room.id, level.id);
-        const key = [level.elevation, face.polygon.flat(), JSON.stringify(openings)].join("|");
+        const material = shownFinish(room, "floor")!;
+        const key = [level.elevation, face.polygon.flat(), JSON.stringify(openings), material].join("|");
         if (this.floorKeys.get(room.id) === key) return;
         this.floorKeys.set(room.id, key);
-        this.setFloor(room.id, flatGeometry(face.polygon, level.elevation + FLOOR_Z, false, openings));
+        this.setFloor(
+          room.id,
+          flatGeometry(face.polygon, level.elevation + FLOOR_Z, false, openings),
+          this.finish(material),
+        );
       });
       this.syncLevelGroup(
         level,
@@ -642,7 +729,7 @@ export class SceneSync {
     level: LevelEntity,
     footprints: readonly Vec2[][],
     loose: readonly RoomFace[],
-    ceilings: readonly { polygon: Vec2[]; height: number }[],
+    ceilings: readonly { polygon: Vec2[]; height: number; material: string }[],
     openings: readonly Vec2[][],
     ceilingOpenings: readonly Vec2[][],
   ): void {
@@ -688,16 +775,16 @@ export class SceneSync {
     for (const face of loose) {
       const floor = new Mesh(
         flatGeometry(face.polygon, level.elevation + FLOOR_Z, false, openings),
-        this.floorMaterial,
+        this.finish(FINISH_DEFAULTS.floor),
       );
       floor.receiveShadow = true;
       group.add(floor);
     }
-    for (const { polygon, height } of ceilings) {
+    for (const { polygon, height, material } of ceilings) {
       group.add(
         new Mesh(
           flatGeometry(polygon, level.elevation + height - CEILING_GAP, true, ceilingOpenings),
-          this.ceilingMaterial,
+          this.finish(material),
         ),
       );
     }
@@ -716,15 +803,16 @@ export class SceneSync {
     group.clear();
   }
 
-  private setFloor(id: string, geometry: BufferGeometry): void {
+  private setFloor(id: string, geometry: BufferGeometry, material: Material): void {
     const existing = this.viewport.get(id) as Mesh | undefined;
     if (existing) {
       existing.geometry.dispose();
       existing.geometry = geometry;
+      existing.material = material;
       this.viewport.refresh(id);
       return;
     }
-    const mesh = new Mesh(geometry, this.floorMaterial);
+    const mesh = new Mesh(geometry, material);
     mesh.receiveShadow = true;
     mesh.userData.ownsGeometry = true;
     this.viewport.add(id, mesh);
@@ -757,7 +845,8 @@ export class SceneSync {
       const elevation = elevations.get(stair.level) ?? 0;
       const existing = this.viewport.get(stair.id) as Group | undefined;
       if (existing) existing.position.z = elevation;
-      const key = JSON.stringify(params);
+      const treads = shownFinish(stair, "treads")!;
+      const key = JSON.stringify([params, treads]);
       if (this.stairKeys.get(stair.id) === key) continue;
       this.stairKeys.set(stair.id, key);
       // Rebuild in place so selection and hover highlights carry over.
@@ -767,7 +856,11 @@ export class SceneSync {
         group.remove(child);
       }
       if (geometry)
-        group.add(this.surfaceMesh(stairMesh(geometry), (surface) => this.stairMaterials[surface]));
+        group.add(
+          this.surfaceMesh(stairMesh(geometry), (surface: StairSurface) =>
+            surface === "tread" ? this.finish(treads) : this.stairBodyMaterial,
+          ),
+        );
       group.position.z = elevation;
       if (existing) this.viewport.refresh(stair.id);
       else this.viewport.add(stair.id, group);
@@ -812,26 +905,31 @@ export class SceneSync {
       const geometry = roofGeometry(params);
       infos.set(roof.id, { params, geometry });
       const onLevel = walls.filter((w) => w.level === roof.level);
+      const lookup = (id: string) => this.source.material(id);
+      // Gable ends show the faces of the wall under them: its own finish on that face, else its layer.
       const infills = geometry
         ? params.edges.flatMap((kind, edge) => {
             if (kind !== "gable") return [];
             const profile = gableProfile(params, geometry, edge);
             if (!profile) return [];
             const under = wallUnderEdge(params.outline, edge, onLevel);
-            const faces = under ? faceMaterials(under.wall, this.source.wallType(under.wall.typeId)) : null;
-            const inner = under?.side === "left" ? "right" : "left";
+            if (!under)
+              return [{ edge, profile, depth: DEFAULT_INFILL_DEPTH, outside: "generic", inside: "generic" }];
+            const faces = faceMaterials(under.wall, this.source.wallType(under.wall.typeId), lookup);
+            const inner = under.side === "left" ? "right" : "left";
             return [
               {
                 edge,
                 profile,
-                depth: under?.wall.thickness ?? DEFAULT_INFILL_DEPTH,
-                outside: faces && under ? faces[under.side].color : "#d9d3c7",
-                inside: faces ? faces[inner].color : "#ece8df",
+                depth: under.wall.thickness,
+                outside: under.wall.finishes?.[under.side] ?? faces[under.side].id,
+                inside: under.wall.finishes?.[inner] ?? faces[inner].id,
               },
             ];
           })
         : [];
-      const key = JSON.stringify([params, infills]);
+      const covering = shownFinish(roof, "covering")!;
+      const key = JSON.stringify([params, infills, covering]);
       const existing = this.viewport.get(roof.id) as Group | undefined;
       if (existing) existing.position.z = elevation;
       if (this.roofKeys.get(roof.id) === key) continue;
@@ -843,12 +941,16 @@ export class SceneSync {
         group.remove(child);
       }
       if (geometry) {
-        group.add(this.surfaceMesh(roofMesh(geometry), (surface) => this.roofMaterials[surface]));
+        group.add(
+          this.surfaceMesh(roofMesh(geometry), (surface: RoofSurface) =>
+            surface === "top" ? this.finish(covering) : this.roofMaterials[surface],
+          ),
+        );
         for (const infill of infills) {
           const panel = gableInfillMesh(params, infill.edge, infill.profile, infill.depth);
           group.add(
             this.surfaceMesh(panel, (surface: InfillSurface) =>
-              this.colorMaterial(surface === "inside" ? infill.inside : infill.outside),
+              this.finish(surface === "inside" ? infill.inside : infill.outside),
             ),
           );
         }
@@ -871,6 +973,7 @@ export class SceneSync {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(data.positions, 3));
     geometry.setAttribute("normal", new BufferAttribute(data.normals, 3));
+    addUVs(geometry, data.positions, data.normals);
     const materials: Material[] = [];
     for (const group of data.groups) {
       const m = material(group.surface);
@@ -889,12 +992,12 @@ export class SceneSync {
     return mesh;
   }
 
-  /** A plain matte finish by colour, shared with walls showing the same one. */
+  /** A plain matte colour, shared by every wall top cut in it. */
   private colorMaterial(color: string): MeshStandardMaterial {
-    const key = `${color}|0.92`;
+    const key = `${color}|0.95`;
     let material = this.wallMaterials.get(key);
     if (!material) {
-      material = new MeshStandardMaterial({ color, roughness: 0.92, metalness: 0 });
+      material = new MeshStandardMaterial({ color, roughness: 0.95, metalness: 0 });
       this.wallMaterials.set(key, material);
     }
     return material;
@@ -954,27 +1057,22 @@ export class SceneSync {
   }
 
   /**
-   * The material for one surface of a wall: each long face shows the material on that side, the
-   * top shows each layer darker (like a section cut), and ends and reveals show each layer.
+   * The material for one surface of a wall: each part of a long face shows its finish, the top shows each
+   * layer in a darker plain colour (like a section cut), and ends and reveals show each layer's material.
    */
   private wallSurfaceMaterial(
     surface: WallSurface,
-    faces: ReturnType<typeof faceMaterials>,
+    faces: { readonly left: FaceParts; readonly right: FaceParts },
     bands: readonly LayerBand[],
   ): MeshStandardMaterial {
-    const [color, roughness] =
-      surface.kind === "face"
-        ? [faces[surface.side].color, 0.92]
-        : surface.kind === "cut"
-          ? [bands[surface.band]!.material.cut, 0.95]
-          : [bands[surface.band]!.material.color, 0.92];
-    const key = `${color}|${roughness}`;
-    let material = this.wallMaterials.get(key);
-    if (!material) {
-      material = new MeshStandardMaterial({ color, roughness, metalness: 0 });
-      this.wallMaterials.set(key, material);
+    if (surface.kind === "face") {
+      const parts = faces[surface.side];
+      return this.finish(parts.materials[surface.part] ?? parts.materials[0]!);
     }
-    return material;
+    const band = bands[surface.band]!;
+    return surface.kind === "cut"
+      ? this.colorMaterial(cutColor(band.material.color))
+      : this.finish(band.material.id);
   }
 
   private setWallGeometry(id: string, geometry: BufferGeometry, materials: Material[]): void {
@@ -1039,11 +1137,10 @@ export class SceneSync {
       this.viewport.modelRoot.remove(group);
     }
     this.levelGroups.clear();
-    this.floorMaterial.dispose();
-    this.ceilingMaterial.dispose();
+    this.finishes.dispose();
+    this.stairBodyMaterial.dispose();
     for (const material of this.slabMaterials) material.dispose();
     for (const material of Object.values(this.roofMaterials)) material.dispose();
-    for (const material of Object.values(this.stairMaterials)) material.dispose();
     this.unitBox.dispose();
     this.unitEdges.dispose();
     this.unitCube.dispose();

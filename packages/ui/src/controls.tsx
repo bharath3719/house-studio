@@ -94,11 +94,12 @@ export interface SegmentedProps<T extends string> {
   value: T;
   options: readonly { value: T; label: string; title?: string }[];
   onChange: (value: T) => void;
+  testId?: string;
 }
 
-export function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ label, value, options, onChange, testId }: SegmentedProps<T>) {
   return (
-    <div className="ui-segmented" role="radiogroup" aria-label={label}>
+    <div className="ui-segmented" role="radiogroup" aria-label={label} data-testid={testId}>
       {options.map((option) => (
         <button
           key={option.value}
@@ -319,14 +320,16 @@ export interface ColorInputProps {
   onChange: (value: string) => void;
   id?: string;
   ariaLabel?: string;
+  testId?: string;
 }
 
-export function ColorInput({ value, onChange, id, ariaLabel }: ColorInputProps) {
+export function ColorInput({ value, onChange, id, ariaLabel, testId }: ColorInputProps) {
   return (
     <span className="ui-color">
       <input
         id={id}
         type="color"
+        data-testid={testId}
         aria-label={ariaLabel}
         value={value}
         onChange={(e) => onChange(e.target.value)}
