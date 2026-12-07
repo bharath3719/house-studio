@@ -145,7 +145,8 @@ input {
 .ui-shell {
   display: grid;
   height: 100%;
-  grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--side-width);
+  /* The tool rail sizes to its content: icons, or wider when it lists tool types. */
+  grid-template-columns: auto minmax(0, 1fr) var(--side-width);
   grid-template-rows: var(--top-height) minmax(0, 1fr) var(--status-height);
   grid-template-areas:
     "top top top"
@@ -166,6 +167,8 @@ input {
 
 .ui-shell__tools {
   grid-area: tools;
+  min-width: var(--rail-width);
+  min-height: 0;
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
   padding: var(--space-2) 0;
@@ -197,7 +200,7 @@ input {
 
 @media (max-width: 760px) {
   .ui-shell {
-    grid-template-columns: var(--rail-width) minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: var(--top-height) minmax(0, 1fr) minmax(0, 38vh) var(--status-height);
     grid-template-areas:
       "top top"

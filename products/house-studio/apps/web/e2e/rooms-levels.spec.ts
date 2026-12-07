@@ -27,7 +27,7 @@ async function clickAt(page: Page, x: number, y: number, z: number) {
 
 /** Starts the wall tool at a model point, then types each segment + Enter. */
 async function drawWalls(page: Page, from: [number, number, number], segments: string[]) {
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   await clickAt(page, ...from);
   for (const segment of segments) {
     await page.keyboard.type(segment);

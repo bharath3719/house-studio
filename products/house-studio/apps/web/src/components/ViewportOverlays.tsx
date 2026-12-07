@@ -51,18 +51,18 @@ function emptyHint(tool: string) {
   if (tool === "door" || tool === "window")
     return (
       <>
-        Doors and windows go in walls. Press <Kbd>W</Kbd> to draw some first
+        Doors and windows go in walls. Press <Kbd>L</Kbd> to draw some first
       </>
     );
   if (tool === "roof")
     return (
       <>
-        Roofs go over walls that enclose rooms. Press <Kbd>W</Kbd> to draw some first
+        Roofs go over walls that enclose rooms. Press <Kbd>L</Kbd> to draw some first
       </>
     );
   return (
     <>
-      Press <Kbd>W</Kbd> to draw walls, then <Kbd>D</Kbd> for doors and <Kbd>N</Kbd> for windows
+      Press <Kbd>L</Kbd> to draw walls, then <Kbd>O</Kbd> for doors and <Kbd>N</Kbd> for windows
     </>
   );
 }

@@ -15,7 +15,7 @@ async function viewportCenter(page: Page) {
 
 /** Starts the wall tool at the viewport centre, then types each segment (`length<angle`) + Enter. */
 async function drawWalls(page: Page, segments: string[]) {
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   const center = await viewportCenter(page);
   await page.mouse.click(center.x, center.y);
   for (const segment of segments) {
@@ -122,7 +122,7 @@ test("wall inspector edits length, thickness and height as undoable steps", asyn
 
 test("new-wall settings apply to walls drawn next", async ({ page }) => {
   await openEditor(page);
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   const thickness = page.getByTestId("tool-wall-thickness");
   await thickness.fill("300");
   await thickness.press("Enter");

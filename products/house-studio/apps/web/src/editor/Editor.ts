@@ -254,6 +254,19 @@ interface PointerSession {
   moved: boolean;
 }
 
+/**
+ * Keys that move the view while held, by physical position (`KeyboardEvent.code`) so they sit under the
+ * left hand on any layout: [forward, right, up]. W/S forward and back, A/D left and right, E/Q up and down.
+ */
+const MOVE_KEYS: Record<string, readonly [number, number, number]> = {
+  KeyW: [1, 0, 0],
+  KeyS: [-1, 0, 0],
+  KeyA: [0, -1, 0],
+  KeyD: [0, 1, 0],
+  KeyE: [0, 0, 1],
+  KeyQ: [0, 0, -1],
+};
+
 const toPointer = (e: PointerEvent): ToolPointer => ({
   clientX: e.clientX,
   clientY: e.clientY,
@@ -353,6 +366,10 @@ export class Editor {
   private tool: Tool;
   /** The view the pointer is in (or was last in): where tools take their input from. */
   private view: EditorView;
+  /** Movement keys held down (`KeyboardEvent.code`), the frame moving the view, and whether Shift is down. */
+  private readonly heldMoves = new Set<string>();
+  private moveLoop = 0;
+  private moveFast = false;
   private viewMode: ViewMode = loadViewMode();
   private planStale = true;
   private selection: readonly string[] = [];
@@ -430,9 +447,13 @@ export class Editor {
     this.attachInput(this.planView);
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
+    // A key let go while another window has focus never reports its keyup.
+    const stopMoving = () => this.heldMoves.clear();
+    window.addEventListener("blur", stopMoving);
     this.disposers.push(() => {
       window.removeEventListener("keydown", this.onKeyDown);
       window.removeEventListener("keyup", this.onKeyUp);
+      window.removeEventListener("blur", stopMoving);
     });
     this.attachLifecycle();
   }
@@ -471,11 +492,15 @@ export class Editor {
     return isWallType(own) ? own : libraryWallType(id);
   }
 
-  /** Types to choose from: the document's, then the library types it doesn't have yet. */
+  /**
+   * Types to choose from: the library's, in library order (the document's copy where it has one), then
+   * the document's own. The order stays put when a library type is first used, so lists don't jump.
+   */
   wallTypeChoices(): WallTypeEntity[] {
-    const own = this.wallTypes();
-    const ids = new Set(own.map((t) => t.id));
-    return [...own, ...WALL_TYPE_LIBRARY.filter((t) => !ids.has(t.id))];
+    const own = new Map(this.wallTypes().map((t) => [t.id, t]));
+    const library = WALL_TYPE_LIBRARY.map((t) => own.get(t.id) ?? t);
+    const extra = [...own.values()].filter((t) => !libraryWallType(t.id));
+    return [...library, ...extra];
   }
 
   /** How many walls, on any level, are of a type. */
@@ -2320,6 +2345,7 @@ export class Editor {
   /** Handles the latest pointer move once per frame. */
   private processMove(): void {
     cancelAnimationFrame(this.moveFrame);
+    cancelAnimationFrame(this.moveLoop);
     this.moveFrame = 0;
     const e = this.pendingMove;
     this.pendingMove = null;
@@ -2347,8 +2373,46 @@ export class Editor {
   }
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.moveFast = e.shiftKey;
+    this.heldMoves.delete(e.code);
     this.onModifierChange(e);
   };
+
+  /**
+   * Starts moving the view under the pointer while a movement key is held, frame by frame, until every
+   * movement key is let go (or the window loses focus).
+   */
+  private holdMove(code: string): void {
+    this.heldMoves.add(code);
+    if (this.moveLoop) return;
+    let last = performance.now();
+    const step = (now: number) => {
+      if (!this.heldMoves.size) {
+        this.moveLoop = 0;
+        return;
+      }
+      // Clamped, so a stalled frame doesn't jump the view.
+      const seconds = Math.min(0.05, (now - last) / 1000) * (this.moveFast ? 3 : 1);
+      last = now;
+      let [forward, right, up] = [0, 0, 0];
+      for (const held of this.heldMoves) {
+        const [f, r, u] = MOVE_KEYS[held] ?? [0, 0, 0];
+        forward += f;
+        right += r;
+        up += u;
+      }
+      // Diagonals go no faster than straight.
+      const across = Math.hypot(forward, right);
+      if (across > 1) [forward, right] = [forward / across, right / across];
+      if (forward || right || up) {
+        this.view.fly(forward, right, up, seconds);
+        // Previews under a still pointer follow the ground that moved under it.
+        if (this.lastHover && !this.pointer) this.tool.onHover?.(this.lastHover);
+      }
+      this.moveLoop = requestAnimationFrame(step);
+    };
+    this.moveLoop = requestAnimationFrame(step);
+  }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (isEditable(e.target)) return;
@@ -2378,16 +2442,22 @@ export class Editor {
       if (e.key === "Alt") e.preventDefault(); // keep the browser menu from taking focus
       return;
     }
+    this.moveFast = e.shiftKey;
+    if (MOVE_KEYS[e.code]) {
+      e.preventDefault();
+      this.holdMove(e.code);
+      return;
+    }
     const step = e.shiftKey ? 10 : 100;
     const actions: Record<string, () => void> = {
       v: () => this.setTool("select"),
-      w: () => this.setTool("wall"),
+      l: () => this.setTool("wall"),
       b: () => this.setTool("block"),
-      d: () => this.setTool("door"),
+      o: () => this.setTool("door"),
       n: () => this.setTool("window"),
       m: () => this.setTool("dimension"),
       r: () => this.setTool("roof"),
-      s: () => this.setTool("stair"),
+      t: () => this.setTool("stair"),
       k: () => this.setTool("paint"),
       p: () => this.togglePlan(),
       f: () => this.frame(),

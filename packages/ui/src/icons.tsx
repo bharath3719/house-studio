@@ -27,6 +27,9 @@ const paths = {
   stair: "M3.5 20.5h4v-4h4v-4h4v-4h5M3.5 20.5V17M20.5 8.5V4",
   paint: "M4.5 4h12v5h-12zM16.5 6.5h3v5H11v3M10 14.5h2v6h-2z",
   chevronDown: "m6.5 9.5 5.5 5.5 5.5-5.5",
+  chevronRight: "m9.5 6.5 5.5 5.5-5.5 5.5",
+  sidebar: "M4 5h16v14H4zM9.5 5v14M6 8.5h1.5M6 11.5h1.5",
+  sidebarClose: "M4 5h16v14H4zM9.5 5v14M16 9.5 13.5 12l2.5 2.5",
 } as const;
 
 export type IconName = keyof typeof paths;

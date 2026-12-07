@@ -4,6 +4,7 @@ import { Signal } from "../lib/signal";
 import {
   DEFAULT_PLAN_CAMERA,
   fitPlan,
+  flyPlan,
   panBy,
   planToScreen,
   screenToPlan,
@@ -102,6 +103,11 @@ export class PlanView implements EditorView {
   setCamera(camera: PlanCamera): void {
     this.camera.set(camera);
     this.bump();
+  }
+
+  fly(forward: number, right: number, up: number, seconds: number): void {
+    if (!this.visible) return;
+    this.setCamera(flyPlan(this.camera.get(), this.size.get(), forward, right, up, seconds));
   }
 
   toScreen(point: ModelPoint): { x: number; y: number } {

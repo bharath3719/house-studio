@@ -102,7 +102,7 @@ test("M1 demo: a 2-storey, 3-bedroom house from scratch", async ({ page }) => {
   const count = page.getByTestId("entity-count");
 
   // Ground floor: brick cavity outline, block partitions snapped onto it at round distances.
-  await key(page, "w");
+  await key(page, "l");
   await wallType(page, "walltype-brick-cavity");
   await click(page, 0, 0);
   for (const segment of ["10m<0", "8m<90", "10m<180", "8m<270"]) await enter(page, segment);
@@ -125,7 +125,7 @@ test("M1 demo: a 2-storey, 3-bedroom house from scratch", async ({ page }) => {
   await nameRoom(page, [5000, 4500, 10000, 8000], "Study");
 
   // Doors open towards the side clicked: a little off each wall's centreline.
-  await key(page, "d");
+  await key(page, "o");
   await click(page, 60, 6250); // front door into the hall
   await click(page, 1500, 4470); // hall to living
   await click(page, 3030, 6250); // hall to WC
@@ -157,7 +157,7 @@ test("M1 demo: a 2-storey, 3-bedroom house from scratch", async ({ page }) => {
   // corridor off the landing so every room has a door.
   await page.getByTestId("add-level").click();
   actions++;
-  await key(page, "w");
+  await key(page, "l");
   await wallType(page, "walltype-brick-cavity");
   await click(page, 0, 0);
   for (const segment of ["10m<0", "8m<90", "10m<180", "8m<270"]) await enter(page, segment);
@@ -179,7 +179,7 @@ test("M1 demo: a 2-storey, 3-bedroom house from scratch", async ({ page }) => {
   await nameRoom(page, [0, 4500, 3000, 8000], "Landing");
   await nameRoom(page, [3000, 4500, 10000, 5700], "Corridor");
 
-  await key(page, "d");
+  await key(page, "o");
   await click(page, 3030, 5100); // landing to corridor
   await click(page, 1500, 4470); // landing to bedroom 1
   await click(page, 7750, 4470); // corridor to bedroom 2

@@ -1704,10 +1704,10 @@ function ProjectInspector() {
       <Panel title="Controls">
         <ul className="shortcuts">
           <li>
-            <Kbd>W</Kbd> Wall tool: click corners, type exact lengths
+            <Kbd>L</Kbd> Wall tool: click corners, type exact lengths
           </li>
           <li>
-            <Kbd>D</Kbd> Door, <Kbd>N</Kbd> Window: click a wall to place
+            <Kbd>O</Kbd> Door, <Kbd>N</Kbd> Window: click a wall to place
           </li>
           <li>
             <Kbd>M</Kbd> Dimension: click two points, then place the line
@@ -1716,7 +1716,7 @@ function ProjectInspector() {
             <Kbd>R</Kbd> Roof: click inside a house
           </li>
           <li>
-            <Kbd>S</Kbd> Stair: click its foot, then the way it goes up
+            <Kbd>T</Kbd> Stair: click its foot, then the way it goes up
           </li>
           <li>
             <Kbd>K</Kbd> Paint: click surfaces to finish them
@@ -1727,6 +1727,13 @@ function ProjectInspector() {
           <li>
             <Kbd>V</Kbd> Select; drag to move, drag wall ends to reshape
           </li>
+          <li>
+            <Kbd>W</Kbd>
+            <Kbd>A</Kbd>
+            <Kbd>S</Kbd>
+            <Kbd>D</Kbd> Move the view, <Kbd>Q</Kbd> <Kbd>E</Kbd> down and up (<Kbd>Shift</Kbd> faster)
+          </li>
+          <li>The button at the top of the tool rail lists every wall, door, window, roof and stair type</li>
           <li>
             <Kbd>←</Kbd>
             <Kbd>→</Kbd>

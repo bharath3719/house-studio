@@ -1,6 +1,6 @@
 # @keystone/engine-3d
 
-Three.js viewport for design tools: WebGPU renderer with automatic WebGL2 fallback, orbit/pan/zoom camera, lighting with soft shadows, ground grid and axes, entity objects keyed by id, picking, selection/hover outlines, and render stats.
+Three.js viewport for design tools: WebGPU renderer with automatic WebGL2 fallback, orbit/pan/zoom camera with walking (`walk`, `walkDelta`, `walkSpeed`), lighting with soft shadows, ground grid and axes, entity objects keyed by id, picking, selection/hover outlines, and render stats.
 
 ```ts
 import { Viewport } from "@keystone/engine-3d";
@@ -11,6 +11,7 @@ viewport.setSelection(["block_1"]);
 const hit = viewport.pick(event.clientX, event.clientY); // { id, point } | null
 const ground = viewport.pickGround(event.clientX, event.clientY); // [x, y, z] mm
 viewport.onStats((s) => console.log(s.backend, s.drawCalls));
+viewport.walk(forward, right, up); // metres, forward along the ground where the camera looks
 ```
 
 ## Conventions

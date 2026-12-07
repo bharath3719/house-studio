@@ -15,7 +15,7 @@ async function viewportCenter(page: Page) {
 
 /** Starts the wall tool at the viewport centre (the model origin), then types each segment + Enter. */
 async function drawWalls(page: Page, segments: string[]) {
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   const center = await viewportCenter(page);
   await page.mouse.click(center.x, center.y);
   for (const segment of segments) {
@@ -57,7 +57,7 @@ test("M1 openings: place a door and a window, edit them by their gaps, and they 
 
   // The outer face of the first wall runs corner to corner from x = -100 to 5100.
   // A door wanted at 1500: its gap from the nearer corner rounds to 1150, which it already is.
-  await page.keyboard.press("d");
+  await page.keyboard.press("o");
   await clickAt(page, 1500, -100, 1200);
   await expect(count).toHaveText("5 objects");
 
@@ -144,7 +144,7 @@ test("door tool: type presets, a typed distance, and dragging a door along its w
   await page.keyboard.press("f");
 
   // Picking a type loads its standard size.
-  await page.keyboard.press("d");
+  await page.keyboard.press("o");
   await page
     .getByTestId("tool-opening-type")
     .getByRole("radio", { name: /^Double door/ })

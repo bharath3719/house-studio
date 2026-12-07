@@ -56,7 +56,7 @@ async function dragPlan(page: Page, from: [number, number], to: [number, number]
 
 /** Draws a 5 × 4 m room from the origin in the plan, by typed lengths. */
 async function drawRoom(page: Page) {
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   await clickPlan(page, 0, 0);
   for (const segment of ["5000<0", "4000<90", "5000<180", "4000<270"]) {
     await page.keyboard.type(segment);
@@ -82,7 +82,7 @@ test("M1 plan view: draw, place doors and windows, and select in the plan, in st
   await expect(page.getByTestId("plan-view").getByText("Room 1")).toBeVisible();
 
   // A door shows its swing; a window its glass, in the plan.
-  await page.keyboard.press("d");
+  await page.keyboard.press("o");
   await clickPlan(page, 1500, 0);
   await expect(count).toHaveText("5 objects");
   await expect(page.getByTestId("plan-swing")).toHaveCount(1);

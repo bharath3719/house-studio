@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-07 (M2 slice 3: materials)
+Status: Draft · Last updated: 2026-12-07 (tool library and WASD movement)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -285,6 +285,38 @@ That check found and fixed one thing: a library material jumped to the front of 
 - No texture rotation or offset per surface, and no displacement.
 
 Not checked by eye: the light theme, the WebGL2 fallback, Safari, Firefox, imperial units.
+
+### Between slices: tool library and WASD movement ✔ (2026-12-07)
+
+Asked by the user before slice 4 (items 1 and 2 in [Feature ideas](FEATURE-IDEAS.md)).
+
+- **Tool library:** a button at the top of the tool rail opens it into a 236 px panel listing every tool with what it places: the wall types (the project's and the starter library's, with thickness), the door and window types (with size), the four roof shapes and the three stair shapes. A click on one sets it for its tool and starts the tool; the tool's current type stays marked. Each group folds away, and the panel closes back to icons. Open or closed is a per-browser preference, like the views.
+- **WASD movement:** holding **W**, **A**, **S** or **D** moves the view under the pointer whenever no text field has focus; **Q** and **E** go down and up, and Shift moves three times as fast. Keys are read by physical position (`KeyboardEvent.code`), so they sit under the left hand on any keyboard layout.
+  - In 3D the camera walks over the ground, forward being where it looks, carrying the orbit target with it, at a speed scaled to how far away the target is; it never goes below 10 cm. Orbit, pan and zoom carry on from where it stopped.
+  - In the plan the view pans north, west, south and east at 70% of its size a second, and Q and E zoom in and out about the middle.
+  - Typed lengths still take letters (`12' 6"`) once a number is being typed.
+- **New tool keys**, since W, D and S now move: **L** walls, **O** doors, **T** stairs. The others (V, N, M, R, K, B) are unchanged, and every tool is one click away on the rail.
+- Shared packages: `@keystone/engine-3d` gained `walkDelta`, `walkSpeed` and `Viewport.walk`; `@keystone/ui` gained sidebar and chevron icons and test ids on tool buttons.
+
+**Verified:** 379 unit tests and 22 Playwright tests.
+
+- 8 new unit tests: walking forward, sideways and up, turning, looking straight down, the eye-height floor and walk speed; panning the plan at a steady speed at any zoom, and zooming about the middle.
+- 2 new Playwright tests:
+  - Open the library, pick a window type, a roof shape and a stair shape, and see each tool start with it; draw a wall with a picked brick cavity type; fold a group; open and closed survive reloads.
+  - W, A, S and D pan the plan, Q and E zoom it, and typing in a field leaves it still; in 3D, W walks closer, D steps right and E rises; L, O and T pick their tools.
+- Every earlier Playwright test, the M1 demo included, runs on the new keys.
+
+Checked by eye in the built-in browser on WebGPU: the open library in the dark theme beside the 3D view, in imperial units, while a house was being drawn with it.
+
+That check found and fixed two things:
+
+- Door and window sizes in feet and inches squeezed their names out of the row; a size that doesn't fit now wraps under the name.
+- A library wall type jumped to the top of the list once a wall used it, moving under the pointer; wall types now keep the library's order, as materials do.
+
+**Not yet:**
+
+- No mouse look: W walks toward where the orbit camera faces, and turning is still a left-drag orbit. There's no collision with walls or floors; that comes with the third-person walk (feature idea 4).
+- The library lists types; it doesn't add or edit them (that stays in the inspector), and has no search or thumbnails.
 
 ## M3: Import v1 + exports → **MVP, private beta**
 

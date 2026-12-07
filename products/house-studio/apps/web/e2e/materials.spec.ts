@@ -62,14 +62,14 @@ test("M2 materials: finishes on floors, room walls and single faces, the paint t
 
   // A 6 × 4 m outline with a wall across it at x = 2000, drawn northwards: Room 1 (east, 14.4 m²) on its
   // right, Room 2 (west, 6.8 m²) on its left.
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   await clickPlan(page, 0, 0);
   for (const segment of ["2000<0", "4000<0", "4000<90", "6000<180", "4000<270"]) {
     await page.keyboard.type(segment);
     await page.keyboard.press("Enter");
   }
   await page.keyboard.press("Escape");
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   await clickPlan(page, 2000, 0);
   await page.keyboard.type("4000<90");
   await page.keyboard.press("Enter");

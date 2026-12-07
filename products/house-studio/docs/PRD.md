@@ -1,6 +1,6 @@
 # PRD: 3D House Builder (`house-studio`)
 
-Status: Draft · Last updated: 2026-12-06
+Status: Draft · Last updated: 2026-12-07
 
 ## 1. Vision
 
@@ -71,7 +71,7 @@ Anyone with a house in mind, or a plan on paper, can produce a precise, beautifu
 - Plugin/extension API, asset marketplace
 - Site and landscape tools; daylight and energy analysis
 
-Unscheduled feature ideas (more types and materials behind a click, WASD movement, pre-built houses fitted to a plot, a third-person walk, compound walls, pools and gardens) are kept in [FEATURE-IDEAS.md](FEATURE-IDEAS.md) until they're picked up.
+Unscheduled feature ideas (more types and materials behind a click, pre-built houses fitted to a plot, a third-person walk, compound walls, pools and gardens) are kept in [FEATURE-IDEAS.md](FEATURE-IDEAS.md) until they're picked up.
 
 ## 6. Quality bar (non-functional)
 

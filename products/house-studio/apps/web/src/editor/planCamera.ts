@@ -60,6 +60,30 @@ export function panBy(camera: PlanCamera, dx: number, dy: number): PlanCamera {
   return { ...camera, cx: camera.cx - dx / camera.scale, cy: camera.cy + dy / camera.scale };
 }
 
+/** How much of the view WASD moves across per second, as a fraction of its longer side. */
+const FLY_VIEWS_PER_SECOND = 0.7;
+/** How fast Q and E zoom: the scale changes by e^rate per second. */
+const FLY_ZOOM_RATE = 1.5;
+
+/**
+ * The camera after moving for `seconds` with WASD: `forward` up the screen (north), `right` to the right,
+ * each from -1 to 1, at a speed that keeps pace with the zoom. `up` zooms out (positive) or in (negative)
+ * about the middle of the view, as if rising above the plan or coming down to it.
+ */
+export function flyPlan(
+  camera: PlanCamera,
+  size: ViewSize,
+  forward: number,
+  right: number,
+  up: number,
+  seconds: number,
+): PlanCamera {
+  const middle = { x: size.width / 2, y: size.height / 2 };
+  const zoomed = up ? zoomAt(camera, size, middle, Math.exp(-up * FLY_ZOOM_RATE * seconds)) : camera;
+  const mm = (FLY_VIEWS_PER_SECOND * Math.max(size.width, size.height) * seconds) / zoomed.scale;
+  return { ...zoomed, cx: zoomed.cx + right * mm, cy: zoomed.cy + forward * mm };
+}
+
 /** A camera that shows the box with `margin` pixels to spare on every side. Small boxes aren't magnified past 2 m across the view. */
 export function fitPlan(
   bounds: { readonly min: Vec2; readonly max: Vec2 },

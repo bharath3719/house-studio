@@ -1,4 +1,4 @@
-import type { ModelPoint, PickHit, Viewport } from "@keystone/engine-3d";
+import { walkSpeed, type ModelPoint, type PickHit, type Viewport } from "@keystone/engine-3d";
 import { Signal } from "../lib/signal";
 
 export type ViewKind = "3d" | "plan";
@@ -49,6 +49,11 @@ export interface EditorView {
   setCursor(cursor: string): void;
   /** Fits the given entities, or everything shown, in view. */
   frame(ids?: readonly string[]): void;
+  /**
+   * Moves the camera for `seconds` of WASD: `forward`, `right` and `up` from -1 to 1, at a speed the
+   * view picks for its zoom. The 3D view walks over the ground and rises; the plan pans and zooms out.
+   */
+  fly(forward: number, right: number, up: number, seconds: number): void;
 }
 
 /** The 3D viewport as an editor view. */
@@ -91,6 +96,11 @@ export class SceneView implements EditorView {
 
   frame(ids?: readonly string[]): void {
     this.viewport.frame(ids?.length ? ids : undefined);
+  }
+
+  fly(forward: number, right: number, up: number, seconds: number): void {
+    const step = walkSpeed(this.viewport.orbitDistance) * seconds;
+    this.viewport.walk(forward * step, right * step, up * step);
   }
 
   detach(): void {

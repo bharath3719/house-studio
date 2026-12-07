@@ -42,12 +42,23 @@ export interface ToolButtonProps {
   disabled?: boolean;
   showLabel?: boolean;
   onClick: () => void;
+  testId?: string;
 }
 
-export function ToolButton({ icon, label, shortcut, active, disabled, showLabel, onClick }: ToolButtonProps) {
+export function ToolButton({
+  icon,
+  label,
+  shortcut,
+  active,
+  disabled,
+  showLabel,
+  onClick,
+  testId,
+}: ToolButtonProps) {
   return (
     <button
       type="button"
+      data-testid={testId}
       className={`ui-tool${active ? " is-active" : ""}${showLabel ? " ui-tool--labelled" : ""}`}
       aria-label={label}
       aria-pressed={active}

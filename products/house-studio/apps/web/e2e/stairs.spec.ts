@@ -27,7 +27,7 @@ async function clickPlan(page: Page, x: number, y: number) {
 
 /** Draws an 8 × 6 m box of walls on their centrelines from the origin, on the active level. */
 async function drawBox(page: Page) {
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   await clickPlan(page, 0, 0);
   for (const segment of ["8000<0", "6000<90", "8000<180", "6000<270"]) {
     await page.keyboard.type(segment);
@@ -57,8 +57,8 @@ test("M2 stairs: a stair climbs to the level above, opens its floor, changes sha
   await levels.last().click();
   await expect(levels.last()).toHaveAttribute("aria-pressed", "true");
 
-  // S picks the stair tool, with the sizes for new stairs. Esc drops a foot without adding anything.
-  await page.keyboard.press("s");
+  // T picks the stair tool, with the sizes for new stairs. Esc drops a foot without adding anything.
+  await page.keyboard.press("t");
   await expect(page.getByTestId("tool-stair-width")).toHaveValue("900 mm");
   await expect(page.getByTestId("tool-stair-going")).toHaveValue("250 mm");
   await clickPlan(page, 7000, 600);

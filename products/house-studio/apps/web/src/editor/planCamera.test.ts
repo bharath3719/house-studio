@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   fitPlan,
+  flyPlan,
   MAX_PLAN_SCALE,
   MIN_PLAN_SCALE,
   panBy,
@@ -55,5 +56,23 @@ describe("plan camera", () => {
     expect(planGridSteps(0.05)).toEqual({ minor: 500, major: 5000 });
     expect(planGridSteps(0.02)).toEqual({ minor: 1000, major: 5000 });
     expect(planGridSteps(1e-6)).toEqual({ minor: 50000, major: 500000 });
+  });
+});
+
+describe("flyPlan", () => {
+  it("pans up, down, left and right at 70% of the view a second, whatever the zoom", () => {
+    // 800 px wide at 0.1 px/mm: 0.7 × 800 / 0.1 = 5600 mm a second.
+    expect(flyPlan(camera, size, 1, 0, 0, 0.5)).toEqual({ ...camera, cy: 2000 + 2800 });
+    expect(flyPlan(camera, size, 0, -1, 0, 0.5)).toEqual({ ...camera, cx: 2500 - 2800 });
+    const close = { ...camera, scale: 0.4 };
+    expect(flyPlan(close, size, -1, 0, 0, 0.5)).toEqual({ ...close, cy: 2000 - 700 });
+  });
+
+  it("zooms about the middle: in going down, out going up", () => {
+    const down = flyPlan(camera, size, 0, 0, -1, 1);
+    expect(down.scale).toBeCloseTo(0.1 * Math.exp(1.5));
+    expect([down.cx, down.cy]).toEqual([2500, 2000]);
+    expect(flyPlan(camera, size, 0, 0, 1, 1).scale).toBeCloseTo(0.1 * Math.exp(-1.5));
+    expect(flyPlan({ ...camera, scale: MAX_PLAN_SCALE }, size, 0, 0, -1, 1).scale).toBe(MAX_PLAN_SCALE);
   });
 });

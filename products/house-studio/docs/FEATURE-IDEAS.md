@@ -9,7 +9,7 @@ Status: `Idea` → `Scheduled` (in a milestone) → `Done`, or `Parked`.
 Two things several ideas need:
 
 - **A plot (site) entity:** the land boundary, its size and setbacks. The pre-built houses (3) fit a house to it, and compound walls, gardens and pools (7) stand on it.
-- **Moving around the house:** WASD movement (2) and the third-person walk (4) share a camera controller and collision with walls, doors and stairs.
+- **Moving around the house:** WASD movement (2) is done in the editor's views (`EditorView.fly`); the third-person walk (4) builds on it and adds collision with walls, doors and stairs.
 
 ---
 
@@ -17,16 +17,17 @@ Two things several ideas need:
 
 - **Status:** Idea (wall types and materials done)
 - **Asked (2026-12-06):** several types of walls, windows, doors, roofs, compound walls and so on, and a choice of materials. It must never be a bottleneck: good defaults, with no list of choices in the way. Whoever wants something different clicks to open the choices and picks a type or material.
-- **What exists:** wall types with layers and a starter library of 7 ([ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md)); a built-in library of 7 door and window types, with sizes kept on each opening; roofs in hip, gable, shed and flat, with any edge a slope or a gable; materials as document entities with a starter library of 36 and one picker for wall faces, room floors, ceilings and walls, roof coverings, stair treads and wall layers, behind a click, plus a paint tool ([ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md), M2 slice 3).
+- **What exists:** wall types with layers and a starter library of 7 ([ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md)); a built-in library of 7 door and window types, with sizes kept on each opening; roofs in hip, gable, shed and flat, with any edge a slope or a gable; materials as document entities with a starter library of 36 and one picker for wall faces, room floors, ceilings and walls, roof coverings, stair treads and wall layers, behind a click, plus a paint tool ([ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md), M2 slice 3). The tool rail opens into a library of every wall type, door and window type, roof shape and stair shape; a click starts drawing with one (2026-12-07).
 - **To add:** door and window types as document entities with an editor, like wall types; more starter types for every element; compound wall types (see 7); the same material picker for openings and the site.
 - **Principle for every picker:** defaults first, choices behind a click. Tools draw with a sensible type straight away, and the inspector shows the current type with a way to change it.
 
 ## 2. WASD movement
 
-- **Status:** Idea
-- **Asked (2026-12-06):** move around the 3D view with W, A, S and D.
-- **What exists:** an orbit, pan and zoom camera in `@keystone/engine-3d`.
-- **Open question:** W, D and others are tool shortcuts (wall, door). Likely answer, as in game-engine editors: WASD moves only while the right mouse button is held in 3D, plus Q and E for down and up; in the walk mode (4) WASD always moves.
+- **Status:** Done (2026-12-07; see [Milestones](MILESTONES.md))
+- **Asked (2026-12-06):** move around the 3D view with W, A, S and D. Asked again (2026-12-07) for moving around the map.
+- **Decided (2026-12-07):** WASD always moves, in 3D and the plan, whenever no text field has focus; Q and E go down and up, Shift is faster. The tools on those letters moved: wall to **L**, door to **O**, stair to **T**.
+- **What exists:** in 3D the camera walks over the ground with its orbit target; in the plan the view pans and Q and E zoom. Keys are read by physical position.
+- **Left for the walk mode (4):** mouse look and collision.
 
 ## 3. Pre-built houses
 

@@ -28,6 +28,7 @@ import {
 import { WebGPURenderer } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createModelRoot, modelToWorld, worldToModel, type ModelPoint } from "./coords";
+import { walkDelta } from "./navigation";
 
 export type RenderBackend = "WebGPU" | "WebGL2";
 
@@ -335,6 +336,39 @@ export class Viewport {
 
   setControlsEnabled(enabled: boolean): void {
     this.controls.enabled = enabled;
+  }
+
+  /**
+   * Walks the camera and what it orbits together, as WASD does in a game: `forward` and `right` along
+   * the ground relative to the view, `up` straight up, in metres (see {@link walkDelta}).
+   */
+  walk(forward: number, right: number, up: number): void {
+    const screenUp = new Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    const [dx, dy, dz] = walkDelta(
+      this.camera.position.toArray(),
+      this.controls.target.toArray(),
+      screenUp.toArray(),
+      forward,
+      right,
+      up,
+    );
+    if (!dx && !dy && !dz) return;
+    this.camera.position.x += dx;
+    this.camera.position.y += dy;
+    this.camera.position.z += dz;
+    this.controls.target.x += dx;
+    this.controls.target.y += dy;
+    this.controls.target.z += dz;
+    // update() reports the move through the change listener; if it saw nothing, report it here.
+    if (!this.controls.update()) {
+      this.requestRender();
+      this.emitViewChange();
+    }
+  }
+
+  /** How far the camera is from the point it orbits, metres. */
+  get orbitDistance(): number {
+    return this.camera.position.distanceTo(this.controls.target);
   }
 
   /** Fits the given entities (or everything) in view. Resets the view when empty. */

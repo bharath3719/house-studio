@@ -30,7 +30,7 @@ test("M2 roofs: a roof goes over the house, changes shape and pitch, follows its
 
   // A 10 × 6 m box on the walls' centrelines. Walls are 200 mm thick and 2.7 m high, so the outside
   // is 10.2 × 6.2 m.
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   await clickPlan(page, 0, 0);
   for (const segment of ["10000<0", "6000<90", "10000<180", "6000<270"]) {
     await page.keyboard.type(segment);

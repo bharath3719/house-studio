@@ -30,7 +30,7 @@ async function clearSelection(page: Page) {
 
 /** Draws a 5 × 4 m room from the origin by typed segments, then switches to selecting. */
 async function drawRoom(page: Page, segments: string[]) {
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   await clickPlan(page, 0, 0);
   for (const segment of segments) {
     await page.keyboard.type(segment);
@@ -139,7 +139,7 @@ test("new walls take the tool's type, and a room drawn clockwise still has its e
   page,
 }) => {
   await openEditor(page);
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   await page.getByTestId("tool-wall-type").selectOption("walltype-brick-cavity");
   await expect(page.getByTestId("tool-wall-thickness")).toHaveValue("315 mm");
   await expect(page.getByTestId("wall-layers").locator("li")).toHaveCount(5);
@@ -153,7 +153,7 @@ test("new walls take the tool's type, and a room drawn clockwise still has its e
 
   // A thickness set in the tool draws with a variant, made only once a wall uses it.
   await clearSelection(page);
-  await page.keyboard.press("w");
+  await page.keyboard.press("l");
   const thickness = page.getByTestId("tool-wall-thickness");
   await thickness.fill("250");
   await thickness.press("Enter");
