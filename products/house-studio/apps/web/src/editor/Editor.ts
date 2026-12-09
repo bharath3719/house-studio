@@ -19,6 +19,7 @@ import {
   type ModelPoint,
   type PickHit,
   type RenderBackend,
+  type SunLighting,
   type ViewportStats,
 } from "@keystone/engine-3d";
 import {
@@ -42,8 +43,11 @@ import {
 } from "../domain/openings";
 import { prepareDocument } from "../domain/document";
 import {
+  ceilingElevation,
+  roomCentre,
   furnitureFootprint,
   furnitureStrokes,
+  placeCeilingFitting,
   placeFurniture,
   quarterTurn,
   wallFaces,
@@ -51,6 +55,19 @@ import {
   type WallFace,
 } from "../domain/furniture";
 import { furnitureItem } from "../domain/furnitureCatalog";
+import {
+  EXPOSURE_LIMITS,
+  LAMP_LIMITS,
+  lampsOn,
+  lightingOf,
+  siteAt,
+  siteOf,
+  sunState,
+  validDate,
+  validSite,
+  type ResolvedLighting,
+  type SunState,
+} from "../domain/lighting";
 import {
   anchorContext,
   dimensionGeometry,
@@ -149,14 +166,17 @@ import {
   type DimensionEntity,
   type ElementEntity,
   type FurnitureEntity,
+  type FurnitureLight,
   type HouseEntity,
   type LevelEntity,
+  type LightingSettings,
   type MaterialEntity,
   type OpeningEntity,
   type ProjectEntity,
   type RoofEdge,
   type RoofEntity,
   type RoomEntity,
+  type SiteSettings,
   type StairEntity,
   type StairShape,
   type Vec3,
@@ -214,7 +234,15 @@ import {
   type ToolPointer,
   type WallToolSettings,
 } from "./tools";
-import { loadViewMode, saveViewMode, SceneView, type EditorView, type ViewMode } from "./views";
+import {
+  loadSunlight,
+  loadViewMode,
+  saveSunlight,
+  saveViewMode,
+  SceneView,
+  type EditorView,
+  type ViewMode,
+} from "./views";
 
 const AUTOSAVE_KEY = "autosave.json";
 /** Pointer travel (px) below which a press counts as a click, not a drag. */
@@ -241,6 +269,8 @@ export interface EditorState {
   viewMode: ViewMode;
   /** Roofs are shown (hide them to see into the rooms under them). */
   showRoofs: boolean;
+  /** The 3D view shows the site's sun, sky and lamps rather than the studio light (ADR 0009). */
+  sunlight: boolean;
 }
 
 export interface Notice {
@@ -407,6 +437,7 @@ export class Editor {
   private activeLevel = GROUND_LEVEL_ID;
   private showAllLevels = false;
   private showRoofs = true;
+  private sunlight = loadSunlight();
   private autosave: Autosave | null = null;
   private fileHandle: FileSystemFileHandle | null = null;
   private readonly sync: SceneSync;
@@ -872,6 +903,19 @@ export class Editor {
       return { id: dim, point };
     }
     return view.pick(clientX, clientY, (id) => isSelectable(this.store.get(id)) && this.isOnActiveLevel(id));
+  }
+
+  /**
+   * The piece of furniture under a screen point in a view, if it's what a click there would pick: room labels
+   * sit where tables, rugs and ceiling lights go, and let clicks through to them.
+   */
+  furnitureAt(view: EditorView, clientX: number, clientY: number): string | null {
+    const hit = view.pick(
+      clientX,
+      clientY,
+      (id) => isSelectable(this.store.get(id)) && this.isOnActiveLevel(id),
+    );
+    return hit && isFurniture(this.store.get(hit.id)) ? hit.id : null;
   }
 
   /** The dimension on the active level under a screen point in a view, if any. */
@@ -1677,6 +1721,7 @@ export class Editor {
    */
   snapFurniture(
     point: Vec2,
+    item: string,
     size: Vec3,
     rotation: number,
     free: boolean,
@@ -1685,18 +1730,43 @@ export class Editor {
     const ground = p ? this.groundAt(p.clientX, p.clientY, this.elevation) : null;
     const at: Vec2 = ground ? [ground[0], ground[1]] : point;
     const reach = Math.min(600, Math.max(80, FURNITURE_SNAP_PX * this.mmPerPixelAt(at, this.elevation)));
-    return placeFurniture(point, size, rotation, this.furnitureFaces(), {
-      reach,
-      step: drawStep(this.units),
-      free,
-    });
+    const options = { reach, step: drawStep(this.units), free };
+    if (furnitureItem(item).mount === "ceiling") {
+      // Room centres pull from further than wall faces: a light is usually wanted in the middle.
+      const centres = this.roomInfos().map((r) => roomCentre(r.polygon, r.label));
+      return placeCeilingFitting(point, rotation, centres, { ...options, reach: Math.max(600, reach * 2) });
+    }
+    return placeFurniture(point, size, rotation, this.furnitureFaces(), options);
   }
 
   /** Where a piece would go for a pointer on the active level, or null off the floor plane. */
-  furniturePlacementAt(p: ToolPointer, size: Vec3, rotation: number): FurniturePlacement | null {
+  furniturePlacementAt(
+    p: ToolPointer,
+    item: string,
+    size: Vec3,
+    rotation: number,
+  ): FurniturePlacement | null {
     const ground = this.groundAt(p.clientX, p.clientY, this.elevation);
     if (!ground) return null;
-    return this.snapFurniture([ground[0], ground[1]], size, rotation, p.alt, p);
+    return this.snapFurniture([ground[0], ground[1]], item, size, rotation, p.alt, p);
+  }
+
+  /** The ceiling height over a point on a level: its room's, else the level's default, mm above its floor. */
+  ceilingAt(point: Vec2, levelId = this.level.id): number {
+    const room = this.roomInfos(levelId).find((r) => containsPoint(r.polygon, point));
+    const entity = room?.id ? this.store.get(room.id) : undefined;
+    return isRoom(entity) ? entity.ceilingHeight : defaultCeilingHeight(this.levels(), levelId);
+  }
+
+  /**
+   * How high a piece of an item and size goes off the floor at a point: hung from the ceiling there for
+   * ceiling fittings, else the item's own height.
+   */
+  furnitureElevation(item: string, size: Vec3, position: Vec2, levelId = this.level.id): number {
+    const catalog = furnitureItem(item);
+    return catalog.mount === "ceiling"
+      ? ceilingElevation(size[2], this.ceilingAt(position, levelId))
+      : catalog.elevation;
   }
 
   /** Adds a piece of a catalog item at its default size, as one undo step. */
@@ -1712,10 +1782,37 @@ export class Editor {
       position,
       rotation,
       size: catalog.size,
-      elevation: catalog.elevation,
+      elevation: this.furnitureElevation(item, catalog.size, position),
     });
     this.transact(`Add ${catalog.name.toLowerCase()}`, (tx) => tx.put(piece));
     return piece;
+  }
+
+  /**
+   * Switches light fittings on or off, or changes their brightness (lumens) or colour temperature (kelvin),
+   * as one undo step (merged with others of the same `mergeKey`). Pieces that aren't light fittings are
+   * skipped. Returns false for values out of range or when none of the pieces is a light.
+   */
+  setFurnitureLight(
+    ids: readonly string[],
+    patch: FurnitureLight,
+    label: string,
+    mergeKey?: string,
+  ): boolean {
+    const lights = ids
+      .map((id) => this.store.get(id))
+      .filter(isFurniture)
+      .filter((f) => furnitureItem(f.item).light);
+    if (!lights.length) return false;
+    const within = (v: number | undefined, [lo, hi]: readonly [number, number]) =>
+      v === undefined || (Number.isFinite(v) && v >= lo && v <= hi);
+    if (!within(patch.lumens, LAMP_LIMITS.lumens) || !within(patch.kelvin, LAMP_LIMITS.kelvin)) return false;
+    this.transact(
+      label,
+      (tx) => lights.forEach((f) => tx.update(f.id, { light: { ...(f.light ?? {}), ...patch } })),
+      mergeKey ? { mergeKey } : undefined,
+    );
+    return true;
   }
 
   /**
@@ -1751,7 +1848,9 @@ export class Editor {
       pieces.forEach((f) => {
         const size = [...f.size] as [number, number, number];
         size[axis] = value;
-        tx.update(f.id, { size });
+        // A ceiling fitting made taller or shorter stays hung from the same ceiling.
+        const hung = axis === 2 && furnitureItem(f.item).mount === "ceiling";
+        tx.update(f.id, hung ? { size, elevation: Math.max(0, f.elevation + f.size[2] - value) } : { size });
       }),
     );
     return true;
@@ -1788,8 +1887,10 @@ export class Editor {
           item,
           name,
           size: catalog.size,
-          elevation: catalog.elevation,
+          elevation: this.furnitureElevation(item, catalog.size, f.position, f.level),
           finishes,
+          // A lamp's changes carry over to another light fitting, and go with a piece that isn't one.
+          light: catalog.light ? f.light : undefined,
         });
       }),
     );
@@ -2165,6 +2266,91 @@ export class Editor {
     this.transact(label, (tx) => tx.update(PROJECT_ID, patch));
   }
 
+  // ── Sun, sky and lamps (ADR 0009) ─────────────────────────────
+
+  /** Where the house stands: the project's site, else the one shown for the browser's time zone. */
+  get site(): SiteSettings {
+    return siteOf(this.project);
+  }
+
+  /** The moment, sky, exposure and lamps the sun lighting shows, with defaults filled in. */
+  get lighting(): ResolvedLighting {
+    return lightingOf(this.project);
+  }
+
+  /** Where the sun is for the site and moment, and when it rises and sets that day. */
+  sunState(): SunState {
+    return sunState(this.site, this.lighting);
+  }
+
+  /** Switches the 3D view between the studio light and the site's sun, sky and lamps; kept per browser. */
+  toggleSunlight(on = !this.sunlight): void {
+    if (on === this.sunlight) return;
+    this.sunlight = on;
+    saveSunlight(on);
+    this.applyLighting();
+    this.refresh();
+  }
+
+  /**
+   * Changes the site, as one undo step; the fields not given keep their values (the shown default site's,
+   * if none was chosen yet). Returns false for a site the sun can't be worked out for.
+   */
+  updateSite(patch: Partial<SiteSettings>, label: string, mergeKey?: string): boolean {
+    const site = { ...this.site, ...patch };
+    if (!validSite(site)) return false;
+    this.transact(label, (tx) => tx.update(PROJECT_ID, { site }), mergeKey ? { mergeKey } : undefined);
+    return true;
+  }
+
+  /** Moves the site to a listed place: its position and time zone, keeping which way north is. */
+  setSitePlace(name: string): boolean {
+    const site = siteAt(name, this.site.north);
+    if (!site) return false;
+    this.transact(`Set the site to ${name}`, (tx) => tx.update(PROJECT_ID, { site }));
+    return true;
+  }
+
+  /**
+   * Changes the moment, sky, exposure or interior lights, as one undo step (merged with others of the same
+   * `mergeKey`, so dragging the time is one step). Returns false for values it can't show.
+   */
+  updateLighting(patch: LightingSettings, label: string, mergeKey?: string): boolean {
+    if (patch.date !== undefined && !validDate(patch.date)) return false;
+    if (patch.time !== undefined && !(Number.isFinite(patch.time) && patch.time >= 0 && patch.time < 1440))
+      return false;
+    if (
+      patch.exposure !== undefined &&
+      !(
+        Number.isFinite(patch.exposure) &&
+        patch.exposure >= EXPOSURE_LIMITS[0] &&
+        patch.exposure <= EXPOSURE_LIMITS[1]
+      )
+    )
+      return false;
+    const lighting = { ...(this.project.lighting ?? {}), ...patch };
+    this.transact(label, (tx) => tx.update(PROJECT_ID, { lighting }), mergeKey ? { mergeKey } : undefined);
+    return true;
+  }
+
+  /** Hands the viewport the sun, sky and lamps for the document's site and moment, or the studio light. */
+  private applyLighting(): void {
+    if (!this.sunlight) {
+      this.viewport.setLighting(null);
+      return;
+    }
+    const lighting = this.lighting;
+    const sun = this.sunState();
+    const settings: SunLighting = {
+      direction: sun.direction,
+      altitude: sun.altitude,
+      sky: lighting.sky,
+      exposure: lighting.exposure,
+      interior: lampsOn(lighting.interior, sun.altitude),
+    };
+    this.viewport.setLighting(settings);
+  }
+
   /** Deletes the selection, and the openings in any deleted wall. */
   deleteSelection(): void {
     const elements = this.selection.map((id) => this.store.get(id)).filter(isDeletable);
@@ -2438,6 +2624,7 @@ export class Editor {
     this.store.load(prepareDocument(entities));
     this.activeLevel = this.levels()[0]!.id;
     this.applyLevelView();
+    this.applyLighting();
     this.setCursor(this.tool.cursor, true);
     this.autosave = startAutosave(this.store, {
       storage: this.storage,
@@ -2469,6 +2656,7 @@ export class Editor {
       }
       this.applyLevelView();
     }
+    if (event.changes.some((c) => c.id === PROJECT_ID)) this.applyLighting();
     const remaining = this.selection.filter((id) => this.store.has(id));
     if (remaining.length !== this.selection.length) this.setSelection(remaining, false);
     const hover = this.hover.get();
@@ -2500,6 +2688,7 @@ export class Editor {
       showAllLevels: this.showAllLevels,
       viewMode: this.viewMode,
       showRoofs: this.showRoofs,
+      sunlight: this.sunlight,
     };
   }
 

@@ -242,8 +242,7 @@ describe("placeFurniture", () => {
 });
 
 describe("schema v10", () => {
-  it("is version 10 and upgrades v9 documents unchanged", () => {
-    expect(HOUSE_SCHEMA.version).toBe(10);
+  it("upgrades v9 documents unchanged", () => {
     const doc = { format: "house-studio/document", version: 9, entities: [{ id: "x", kind: "Block" }] };
     expect(HOUSE_SCHEMA.migrations?.[9]?.(doc as never)).toEqual(doc);
   });

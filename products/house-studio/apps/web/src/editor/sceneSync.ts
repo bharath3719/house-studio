@@ -1,5 +1,6 @@
 import type { EntityChange } from "@keystone/doc-model";
 import type { Viewport } from "@keystone/engine-3d";
+import { kelvinToRgb, lightReach } from "@keystone/engine-3d/light";
 import {
   extrudePolygon,
   extrudeRegion,
@@ -10,6 +11,7 @@ import {
   type Region,
   type Vec2,
 } from "@keystone/geometry";
+import type { Object3D } from "three";
 import {
   BoxGeometry,
   BufferAttribute,
@@ -22,16 +24,20 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  PointLight,
+  SpotLight,
+  SRGBColorSpace,
   type Material,
-  type Object3D,
 } from "three";
 import { furnitureItem } from "../domain/furnitureCatalog";
 import { furnitureMesh } from "../domain/furnitureModel";
 import { defaultCeilingHeight, levelAbove } from "../domain/levels";
+import { fittingLight, glowLuminance, type FittingLight } from "../domain/lighting";
 import {
   cutColor,
   faceParts,
   FINISH_DEFAULTS,
+  GLOW_MATERIAL_ID,
   isMaterial,
   shownFinish,
   type FaceParts,
@@ -229,6 +235,15 @@ interface SurfaceMeshData<S extends string> {
 }
 
 /**
+ * A lamp's colour as eyes used to lamplight see it: its colour temperature halfway to white. A camera set
+ * for daylight shows 2700 K as orange; a room lit by it looks warm white.
+ */
+function lampColour(kelvin: number): [number, number, number] {
+  const [r, g, b] = kelvinToRgb(kelvin);
+  return [(r + 1) / 2, (g + 1) / 2, (b + 1) / 2];
+}
+
+/**
  * Keeps viewport objects in step with the document. Geometry is derived from entities and
  * never edited directly.
  *
@@ -282,6 +297,8 @@ export class SceneSync {
     transparent: true,
     opacity: 0.6,
   });
+  /** Lit diffusers of light fittings, by colour temperature and brightness (ADR 0009). */
+  private readonly glowMaterials = new Map<string, MeshStandardMaterial>();
   /** The soffit under a roof and the fascias and verges around its edge (the covering is a finish). */
   private readonly roofMaterials: Record<Exclude<RoofSurface, "top">, MeshStandardMaterial> = {
     under: new MeshStandardMaterial({ color: "#e9e4da", roughness: 0.9, metalness: 0 }),
@@ -470,7 +487,7 @@ export class SceneSync {
     mesh.visible = this.visible(block.level);
     mesh.rotation.set(0, 0, block.rotation);
     this.materials.get(block.id)?.color.set(block.color);
-    this.viewport.requestRender();
+    this.viewport.contentChanged();
   }
 
   private removeBlock(id: string): void {
@@ -513,10 +530,64 @@ export class SceneSync {
     this.furnitureShapes.delete(key);
   }
 
-  /** The material a piece's surface shows: its slot's finish, or the part's fixed material. */
-  private furnitureMaterial(piece: FurnitureEntity, surface: string): MeshStandardMaterial {
+  /**
+   * The material a piece's surface shows: its slot's finish, or the part's fixed material. A light fitting's
+   * opal glass glows with its lamp's colour while the lamp shines.
+   */
+  private furnitureMaterial(
+    piece: FurnitureEntity,
+    surface: string,
+    light: FittingLight | null,
+  ): MeshStandardMaterial {
+    if (light && surface === `material:${GLOW_MATERIAL_ID}`) return this.glowMaterial(light);
     if (surface.startsWith("material:")) return this.finish(surface.slice("material:".length));
     return this.finish(shownFinish(piece, surface === "trim" ? "trim" : "main") ?? "generic");
+  }
+
+  /**
+   * The glowing diffuser for a lamp: its emissive colour is the lamp's, and `userData.glow` (cd/m²) tells the
+   * viewport how bright it is when lamps shine; the viewport sets its intensity.
+   */
+  private glowMaterial(light: FittingLight): MeshStandardMaterial {
+    const glow = glowLuminance(light);
+    const key = `${light.kelvin}:${glow}`;
+    let material = this.glowMaterials.get(key);
+    if (!material) {
+      const [r, g, b] = lampColour(light.kelvin);
+      material = new MeshStandardMaterial({
+        color: this.source.material(GLOW_MATERIAL_ID).color,
+        roughness: 0.35,
+        metalness: 0,
+        emissiveIntensity: 0,
+      });
+      material.emissive.setRGB(r, g, b, SRGBColorSpace);
+      material.userData.glow = glow;
+      this.glowMaterials.set(key, material);
+    }
+    return material;
+  }
+
+  /**
+   * The lamp in a light fitting, in the piece's frame: a spot shining down its cone, or a point lamp. Its
+   * candela go in `userData`; the viewport turns them into intensity when lamps shine. Lamps cast no shadows,
+   * so any number can be added without recompiling materials (ADR 0009).
+   */
+  private lamp(light: FittingLight): Object3D {
+    const [r, g, b] = lampColour(light.kelvin);
+    const reach = lightReach(light.candela);
+    const lamp =
+      light.kind === "spot"
+        ? new SpotLight(0xffffff, 0, reach, Math.min(Math.PI / 2, (light.cone ?? Math.PI / 2) / 2), 0.5, 2)
+        : new PointLight(0xffffff, 0, reach, 2);
+    lamp.color.setRGB(r, g, b, SRGBColorSpace);
+    lamp.castShadow = false;
+    lamp.position.set(...light.position);
+    lamp.userData.candela = light.on ? light.candela : 0;
+    if (lamp instanceof SpotLight) {
+      lamp.target.position.set(0, 0, -1000);
+      lamp.add(lamp.target);
+    }
+    return lamp;
   }
 
   /**
@@ -526,7 +597,8 @@ export class SceneSync {
    */
   private upsertFurniture(piece: FurnitureEntity): void {
     const shape = `${piece.item}:${piece.size.map((v) => Math.round(v * 10) / 10).join("x")}`;
-    const look = JSON.stringify(piece.finishes ?? {});
+    const light = fittingLight(piece);
+    const look = JSON.stringify([piece.finishes ?? {}, light && [light.on, light.lumens, light.kelvin]]);
     const previous = this.furnitureKeys.get(piece.id);
     let group = this.viewport.get(piece.id) as Group | undefined;
     if (!group || previous?.shape !== shape || previous.look !== look) {
@@ -534,13 +606,14 @@ export class SceneSync {
       shared.users++;
       const next = new Group();
       for (const part of shared.pieces) {
-        const mesh = new Mesh(part.geometry, this.furnitureMaterial(piece, part.surface));
+        const mesh = new Mesh(part.geometry, this.furnitureMaterial(piece, part.surface, light));
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.userData.part = part.surface;
         mesh.add(this.helperLines(part.edges, this.edgeMaterial));
         next.add(mesh);
       }
+      if (light) next.add(this.lamp(light));
       this.viewport.add(piece.id, next);
       if (previous) this.releaseFurnitureShape(previous.shape);
       this.furnitureKeys.set(piece.id, { shape, look });
@@ -550,7 +623,7 @@ export class SceneSync {
     group.rotation.set(0, 0, piece.rotation);
     this.objectLevels.set(piece.id, piece.level);
     group.visible = this.visible(piece.level);
-    this.viewport.requestRender();
+    this.viewport.contentChanged();
   }
 
   private removeFurniture(id: string): void {
@@ -1247,6 +1320,8 @@ export class SceneSync {
     }
     this.levelGroups.clear();
     this.finishes.dispose();
+    for (const material of this.glowMaterials.values()) material.dispose();
+    this.glowMaterials.clear();
     this.stairBodyMaterial.dispose();
     for (const material of this.slabMaterials) material.dispose();
     for (const material of Object.values(this.roofMaterials)) material.dispose();

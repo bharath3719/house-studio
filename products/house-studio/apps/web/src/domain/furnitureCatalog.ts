@@ -7,10 +7,12 @@ import type {
   PlanLinePart,
   RoundPart,
 } from "./furnitureModel";
+import { GLOW_MATERIAL_ID } from "./materials";
 import type { Vec3 } from "./schema";
 
 /** The rooms the catalog is grouped by. */
-export type FurnitureCategory = "living" | "dining" | "bedroom" | "kitchen" | "bathroom" | "office" | "decor";
+export type FurnitureCategory =
+  "living" | "dining" | "bedroom" | "kitchen" | "bathroom" | "office" | "lighting" | "decor";
 
 export const FURNITURE_CATEGORIES: readonly { id: FurnitureCategory; name: string }[] = [
   { id: "living", name: "Living room" },
@@ -19,6 +21,7 @@ export const FURNITURE_CATEGORIES: readonly { id: FurnitureCategory; name: strin
   { id: "kitchen", name: "Kitchen" },
   { id: "bathroom", name: "Bathroom" },
   { id: "office", name: "Office" },
+  { id: "lighting", name: "Lighting" },
   { id: "decor", name: "Decor" },
 ];
 
@@ -26,6 +29,21 @@ export const FURNITURE_CATEGORIES: readonly { id: FurnitureCategory; name: strin
 export interface SlotSpec {
   readonly label: string;
   readonly material: string;
+}
+
+/**
+ * A light fitting's lamp (ADR 0009): a bare lamp shining every way, or a spot shining straight down in a
+ * cone, where it sits in the piece's frame, and how bright and warm it is until a piece changes that.
+ */
+export interface LightSpec {
+  readonly kind: "point" | "spot";
+  /** Where the lamp is in the piece's frame (see `FurniturePart`) for a size, mm. */
+  readonly at: (size: Vec3) => Vec3;
+  /** Spots: the cone's full angle, radians. */
+  readonly cone?: number;
+  readonly lumens: number;
+  /** Colour temperature, kelvin: 2700 is a warm white, 4000 a cool one. */
+  readonly kelvin: number;
 }
 
 /**
@@ -42,10 +60,15 @@ export interface FurnitureItem {
   readonly size: Vec3;
   /** Smallest width, depth and height its parts still make sense at, mm. */
   readonly min: Vec3;
-  /** Floor pieces stand on the floor; wall pieces hang on a wall at `elevation`. */
-  readonly mount: "floor" | "wall";
+  /**
+   * Floor pieces stand on the floor; wall pieces hang on a wall at `elevation`; ceiling pieces hang from
+   * the ceiling of the room they're placed in (their `elevation` is for a 2.7 m ceiling).
+   */
+  readonly mount: "floor" | "wall" | "ceiling";
   /** Default height of its underside above the floor, mm. */
   readonly elevation: number;
+  /** Light fittings: the lamp it holds. */
+  readonly light?: LightSpec;
   /** How far fittings (taps) rise above its height, mm. */
   readonly overhead?: number;
   readonly slots: { readonly main: SlotSpec; readonly trim?: SlotSpec };
@@ -85,6 +108,20 @@ const CHROME = fixed("metal-chrome");
 const STEEL = fixed("metal-stainless");
 const DARK = fixed("metal-steel");
 const LEAVES = fixed("paint-sage");
+const GLOW = fixed(GLOW_MATERIAL_ID);
+const DEG = Math.PI / 180;
+
+/** The usual plan symbol for a light: a cross over its outline. */
+const lightCross = (r: number): PlanLinePart[] => [
+  line([
+    [-r, -r],
+    [r, r],
+  ]),
+  line([
+    [-r, r],
+    [r, -r],
+  ]),
+];
 
 /** Four round legs `inset` in from the corners, hidden in the plan. */
 function legs(
@@ -303,12 +340,92 @@ function bookcase([w, d, h]: Vec3): FurniturePart[] {
 
 const rug = ([w, d, h]: Vec3): FurniturePart[] => [box(-w / 2, -d / 2, 0, w / 2, d / 2, h, "main", 20)];
 
+/** How tall a floor lamp's shade is. */
+const floorLampShade = (h: number) => Math.min(320, h * 0.22);
+
 function floorLamp([w, d, h]: Vec3): FurniturePart[] {
-  const shade = Math.min(320, h * 0.22);
+  const shade = floorLampShade(h);
   return [
     round([0, 0], [w * 0.34, d * 0.34], 0, 25),
     round([0, 0], [12, 12], 25, h - shade),
-    round([0, 0], [w / 2, d / 2], h - shade, h, "main", [w * 0.36, d * 0.36], true),
+    round([0, 0], [w / 2, d / 2], h - shade + 3, h - 3, "main", [w * 0.36, d * 0.36], true),
+    // The lit inside of the shade, seen from below and above.
+    round([0, 0], [w / 2 - 6, d / 2 - 6], h - shade, h - shade + 3, GLOW),
+    round([0, 0], [w * 0.36 - 6, d * 0.36 - 6], h - 3, h, GLOW),
+  ];
+}
+
+// ── Light fittings (ADR 0009) ───────────────────────────────────
+
+/** A flush ceiling light: a shallow drum with an opal diffuser underneath. */
+function ceilingLight([w, d, h]: Vec3): FurniturePart[] {
+  const lens = Math.min(h * 0.45, 50);
+  return [
+    round([0, 0], [w * 0.47, d * 0.47], lens, h, "main", [w / 2, d / 2], true),
+    round([0, 0], [w / 2 - 10, d / 2 - 10], 0, lens, GLOW, [w * 0.47, d * 0.47]),
+    ...lightCross(Math.min(w, d) * 0.25),
+  ];
+}
+
+/** How tall a pendant's shade is. */
+const pendantShade = (h: number) => Math.min(280, h * 0.4);
+
+/** A pendant: a canopy on the ceiling, a cord, and a dome shade lit from inside. */
+function pendant([w, d, h]: Vec3): FurniturePart[] {
+  const shade = pendantShade(h);
+  return [
+    round([0, 0], [55, 55], h - 25, h, "trim"),
+    round([0, 0], [4, 4], shade, h - 25, "trim"),
+    round([0, 0], [w / 2, d / 2], 6, shade, "main", [w * 0.13, d * 0.13], true),
+    round([0, 0], [w / 2 - 12, d / 2 - 12], 0, 6, GLOW),
+    ...lightCross(Math.min(w, d) * 0.25),
+  ];
+}
+
+/** A recessed downlight: a trim ring flush with the ceiling round a lens. */
+function downlight([w, d, h]: Vec3): FurniturePart[] {
+  return [
+    round([0, 0], [w / 2, d / 2], h * 0.4, h, "main", undefined, true),
+    round([0, 0], [w * 0.36, d * 0.36], 0, h * 0.4, GLOW),
+    ...lightCross(Math.min(w, d) * 0.3),
+  ];
+}
+
+/** A wall light: a plate on the wall, an arm, and a drum shade open top and bottom. */
+function wallLight([w, d, h]: Vec3): FurniturePart[] {
+  const plate = Math.min(20, d * 0.15);
+  const r = Math.min(w / 2, (d - plate) * 0.42);
+  // A wide, shallow light gets an oval shade, so it still fills its width.
+  const rx = Math.min(w / 2, Math.max(r, w * 0.42));
+  const cy = wallLightCentre([w, d, h]);
+  return [
+    box(-Math.min(50, w / 3), d / 2 - plate, h * 0.3, Math.min(50, w / 3), d / 2, h * 0.7, "trim", 8),
+    box(-8, cy, h * 0.46, 8, d / 2 - plate, h * 0.54, "trim", 0, false),
+    round([0, cy], [rx, r], h * 0.1 + 3, h - 3, "main", undefined, true),
+    round([0, cy], [rx - 5, r - 5], h * 0.1, h * 0.1 + 3, GLOW),
+    round([0, cy], [rx - 5, r - 5], h - 3, h, GLOW),
+  ];
+}
+
+/** How tall a table lamp's shade is. */
+const tableLampShade = (h: number) => h * 0.42;
+
+/** Where a wall light's shade is across its depth: in front of its plate and arm. */
+function wallLightCentre([w, d]: Vec3): number {
+  const plate = Math.min(20, d * 0.15);
+  const r = Math.min(w / 2, (d - plate) * 0.42);
+  return d / 2 - plate - r - Math.min(30, d * 0.12);
+}
+
+/** A table lamp: a round base, a stem and a drum shade. */
+function tableLamp([w, d, h]: Vec3): FurniturePart[] {
+  const shade = tableLampShade(h);
+  return [
+    round([0, 0], [w * 0.3, d * 0.3], 0, h * 0.2, "trim", [w * 0.22, d * 0.22]),
+    round([0, 0], [10, 10], h * 0.2, h - shade, "trim"),
+    round([0, 0], [w / 2, d / 2], h - shade + 3, h - 3, "main", [w * 0.4, d * 0.4], true),
+    round([0, 0], [w / 2 - 5, d / 2 - 5], h - shade, h - shade + 3, GLOW),
+    round([0, 0], [w * 0.4 - 5, d * 0.4 - 5], h - 3, h, GLOW),
   ];
 }
 
@@ -1006,6 +1123,109 @@ export const FURNITURE_CATALOG: readonly FurnitureItem[] = [
     slots: { main: UPHOLSTERY("fabric-charcoal"), trim: { label: "Frame", material: "metal-black" } },
     parts: officeChair,
   }),
+  // Lighting (ADR 0009)
+  item({
+    id: "ceiling-light",
+    name: "Ceiling light",
+    category: "lighting",
+    keywords: ["lamp", "flush", "light fitting"],
+    size: [400, 400, 110],
+    min: [150, 150, 40],
+    mount: "ceiling",
+    elevation: 2590,
+    slots: { main: { label: "Body", material: "paint-white" } },
+    light: { kind: "spot", cone: 160 * DEG, at: () => [0, 0, 0], lumens: 1600, kelvin: 3000 },
+    parts: ceilingLight,
+  }),
+  item({
+    id: "pendant",
+    name: "Pendant light",
+    category: "lighting",
+    keywords: ["lamp", "hanging", "light fitting"],
+    size: [380, 380, 800],
+    min: [150, 150, 250],
+    mount: "ceiling",
+    elevation: 1900,
+    slots: {
+      main: { label: "Shade", material: "metal-black" },
+      trim: { label: "Cord", material: "metal-black" },
+    },
+    light: { kind: "spot", cone: 130 * DEG, at: () => [0, 0, 10], lumens: 900, kelvin: 2700 },
+    parts: pendant,
+  }),
+  item({
+    id: "downlight",
+    name: "Downlight",
+    category: "lighting",
+    keywords: ["spot", "recessed", "can light", "light fitting"],
+    size: [100, 100, 25],
+    min: [50, 50, 10],
+    mount: "ceiling",
+    elevation: 2675,
+    slots: { main: { label: "Trim", material: "paint-white" } },
+    light: { kind: "spot", cone: 70 * DEG, at: () => [0, 0, 0], lumens: 650, kelvin: 3000 },
+    parts: downlight,
+  }),
+  item({
+    id: "wall-light",
+    name: "Wall light",
+    category: "lighting",
+    keywords: ["lamp", "sconce", "light fitting"],
+    size: [180, 200, 260],
+    min: [80, 80, 100],
+    mount: "wall",
+    elevation: 1700,
+    slots: {
+      main: { label: "Shade", material: "fabric-linen" },
+      trim: { label: "Bracket", material: "metal-black" },
+    },
+    light: {
+      kind: "point",
+      at: ([w, d, h]) => [0, wallLightCentre([w, d, h]), h * 0.55],
+      lumens: 450,
+      kelvin: 2700,
+    },
+    parts: wallLight,
+  }),
+  item({
+    id: "table-lamp",
+    name: "Table lamp",
+    category: "lighting",
+    keywords: ["lamp", "bedside lamp", "desk lamp"],
+    size: [320, 320, 520],
+    min: [120, 120, 200],
+    elevation: 550,
+    slots: {
+      main: { label: "Shade", material: "fabric-linen" },
+      trim: { label: "Base", material: "ceramic-white" },
+    },
+    light: {
+      kind: "point",
+      at: ([, , h]) => [0, 0, h - tableLampShade(h) * 0.55],
+      lumens: 450,
+      kelvin: 2700,
+    },
+    parts: tableLamp,
+  }),
+  item({
+    id: "floor-lamp",
+    name: "Floor lamp",
+    category: "lighting",
+    keywords: ["lamp", "standard lamp"],
+    size: [450, 450, 1600],
+    min: [200, 200, 600],
+    slots: {
+      main: { label: "Shade", material: "fabric-linen" },
+      trim: { label: "Stand", material: "metal-black" },
+    },
+    light: {
+      kind: "point",
+      at: ([, , h]) => [0, 0, h - floorLampShade(h) * 0.55],
+      lumens: 1200,
+      kelvin: 2700,
+    },
+    parts: floorLamp,
+  }),
   // Decor
   item({
     id: "rug",
@@ -1017,19 +1237,7 @@ export const FURNITURE_CATALOG: readonly FurnitureItem[] = [
     slots: { main: { label: "Rug", material: "fabric-grey" } },
     parts: rug,
   }),
-  item({
-    id: "floor-lamp",
-    name: "Floor lamp",
-    category: "decor",
-    keywords: ["lamp", "light", "standard lamp"],
-    size: [450, 450, 1600],
-    min: [200, 200, 600],
-    slots: {
-      main: { label: "Shade", material: "fabric-linen" },
-      trim: { label: "Stand", material: "metal-black" },
-    },
-    parts: floorLamp,
-  }),
+
   item({
     id: "plant",
     name: "Plant",

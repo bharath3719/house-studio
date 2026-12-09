@@ -7,7 +7,7 @@ Code starts inside a product and moves here as soon as a second product needs it
 | Package               | Purpose                                                                                         | First consumer                    |
 | --------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------- |
 | `@keystone/ui`        | Design system: tokens, components, panels, toolbars, dialogs, theming                           | house-studio                      |
-| `@keystone/engine-3d` | Three.js scene management, camera rigs, selection, picking, gizmos, render pipeline             | house-studio                      |
+| `@keystone/engine-3d` | Three.js scene management, camera rigs, lighting (sun, sky, lamps), selection, picking, render  | house-studio                      |
 | `@keystone/geometry`  | 2D/3D geometry: polygons, offsets, booleans, extrusions, triangulation, snapping math           | house-studio                      |
 | `@keystone/file-io`   | Importer/exporter registry, format sniffing, worker-based parsers (glTF, OBJ, DXF, IFC, PDF…)   | house-studio                      |
 | `@keystone/doc-model` | Document store, command pattern, undo/redo, commit hooks, change events, CRDT-ready data layout | house-studio                      |

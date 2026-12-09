@@ -50,6 +50,9 @@ export const GENERIC_MATERIAL_ID = "generic";
  * uses it, so a saved house never changes when this list does. The first eleven are the layer materials
  * from before materials existed (ADR 0004), under the same ids, so wall layers keep their references.
  */
+/** The diffusers and bulbs of light fittings: they glow while the fitting is lit (ADR 0009). */
+export const GLOW_MATERIAL_ID = "glass-opal";
+
 export const MATERIAL_LIBRARY: readonly MaterialEntity[] = [
   // Building materials, also wall layers.
   material(GENERIC_MATERIAL_ID, "Generic", "core", "#efebe4", { hatch: "solid", variation: 0.02 }),
@@ -323,6 +326,8 @@ export const MATERIAL_LIBRARY: readonly MaterialEntity[] = [
     variation: 0.04,
   }),
   material("ceramic-white", "White ceramic", "tile", "#f7f7f4", { roughness: 0.15, variation: 0.01 }),
+  // Light fittings: diffusers and bulbs, which glow while the fitting is lit (ADR 0009).
+  material(GLOW_MATERIAL_ID, "Opal glass", "tile", "#f4f1ea", { roughness: 0.35, variation: 0 }),
 
   // Roofing.
   material("roof-clay", "Clay roof tiles", "roofing", "#a65a3f", {

@@ -6,14 +6,19 @@ import { DimensionLayer } from "./DimensionLayer";
 import { DrawingOverlay } from "./DrawingOverlay";
 import { LevelBar } from "./LevelBar";
 import { RoomLabels } from "./RoomLabels";
+import { NorthArrow, SunBar } from "./SunAndSky";
 
 /** Screen-space aids drawn over one view: room labels, dimensions, and the drawing overlay. */
 export function ViewOverlays({ view }: { view: EditorView }) {
+  const editor = useEditor();
+  const state = useSignal(editor.state);
+  const plan = view === editor.planView;
   return (
     <>
       <RoomLabels view={view} />
       <DimensionLayer view={view} />
       <DrawingOverlay view={view} />
+      {plan ? <NorthArrow /> : state.sunlight ? <SunBar /> : null}
     </>
   );
 }

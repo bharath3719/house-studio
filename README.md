@@ -5,10 +5,10 @@ Like the keystone of an arch, the shared foundation in `packages/` is the piece 
 
 ## Products
 
-| Product          | Codename                                          | Status           | One-liner                                                                                                             |
-| ---------------- | ------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 3D House Builder | [`house-studio`](products/house-studio/README.md) | M1 done, M2 next | Design photoreal 3D houses. Draw from scratch or import floor plans, CAD, BIM and 3D files and get an editable house. |
-| _Next idea_      | —                                                 | Idea             | Goes in [docs/IDEAS.md](docs/IDEAS.md)                                                                                |
+| Product          | Codename                                          | Status         | One-liner                                                                                                             |
+| ---------------- | ------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 3D House Builder | [`house-studio`](products/house-studio/README.md) | M2 in progress | Design photoreal 3D houses. Draw from scratch or import floor plans, CAD, BIM and 3D files and get an editable house. |
+| _Next idea_      | —                                                 | Idea           | Goes in [docs/IDEAS.md](docs/IDEAS.md)                                                                                |
 
 ## Layout
 

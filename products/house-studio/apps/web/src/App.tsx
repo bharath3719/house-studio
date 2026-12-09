@@ -103,8 +103,9 @@ export function App() {
 /**
  * A read-only hook for end-to-end tests: where a model point (mm, Z-up) appears on screen in the
  * 3D view (`toScreen`) or the plan (`toPlan`), so a test can point at a known spot on a wall, and
- * the ids of the materials the selected objects’ 3D meshes show (`selectedMeshMaterials`). It exposes
- * no way to change the document.
+ * the ids of the materials the selected objects’ 3D meshes show (`selectedMeshMaterials`), and how the
+ * 3D view is lit (`lighting`: sun or studio, exposure, the sun's strength and position in degrees, and how
+ * many lamps shine). It exposes no way to change the document.
  */
 function exposeTestHook(editor: Editor) {
   (window as unknown as { houseStudioTest?: unknown }).houseStudioTest = {
@@ -113,5 +114,22 @@ function exposeTestHook(editor: Editor) {
     selectedMeshMaterials: () => [
       ...new Set(editor.state.get().selection.flatMap((id) => editor.meshMaterials(id))),
     ],
+    lighting: () => {
+      const sun = editor.sunState();
+      const degrees = (radians: number) => Math.round((radians * 1800) / Math.PI) / 10;
+      let lamps = 0;
+      editor.viewport.modelRoot.traverseVisible((node) => {
+        const lamp = node as typeof node & { isLight?: boolean; intensity?: number };
+        if (lamp.isLight && typeof node.userData.candela === "number" && (lamp.intensity ?? 0) > 0) lamps++;
+      });
+      return {
+        sunlit: editor.viewport.sunlit,
+        exposure: editor.viewport.exposure,
+        sunIntensity: editor.viewport.sunLight.intensity,
+        altitude: degrees(sun.altitude),
+        azimuth: degrees(sun.azimuth),
+        lamps,
+      };
+    },
   };
 }

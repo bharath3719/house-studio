@@ -437,8 +437,15 @@ export class SelectTool implements Tool {
         piece.position[0] + ground[0] - drag.start[0],
         piece.position[1] + ground[1] - drag.start[1],
       ];
-      const placed = this.editor.snapFurniture(want, piece.size, piece.rotation, p.alt, p);
-      drag.tx.update(piece.id, { position: placed.position, rotation: placed.rotation });
+      const placed = this.editor.snapFurniture(want, piece.item, piece.size, piece.rotation, p.alt, p);
+      drag.tx.update(piece.id, {
+        position: placed.position,
+        rotation: placed.rotation,
+        // Ceiling fittings stay hung from the ceiling of the room they're dragged into.
+        ...(furnitureItem(piece.item).mount === "ceiling"
+          ? { elevation: this.editor.furnitureElevation(piece.item, piece.size, placed.position) }
+          : {}),
+      });
       return;
     }
     if (drag.kind === "dimension") {
@@ -681,8 +688,11 @@ export const FURNITURE_SNAP_PX = 28;
 export class FurnitureTool implements Tool {
   readonly id = "furniture";
   readonly cursor = "crosshair";
-  readonly hint =
-    "Click to place · Near a wall it stands against it, into the corner near two · Space: turn · Alt: free · Drag to orbit · Esc to finish";
+  get hint(): string {
+    return furnitureItem(this.editor.furnitureSettings.get().item).mount === "ceiling"
+      ? "Click to hang it from the ceiling · It snaps to the middle of a room, else the grid · Alt: free · Drag to orbit · Esc to finish"
+      : "Click to place · Near a wall it stands against it, into the corner near two · Space: turn · Alt: free · Drag to orbit · Esc to finish";
+  }
   private ghost: Group | null = null;
   private ghostItem = "";
   private last: ToolPointer | null = null;
@@ -741,7 +751,7 @@ export class FurnitureTool implements Tool {
   /** Where the chosen piece would go for a pointer, or null off the floor plane. */
   private placementAt(p: ToolPointer): FurniturePlacement | null {
     const { item, rotation } = this.editor.furnitureSettings.get();
-    return this.editor.furniturePlacementAt(p, furnitureItem(item).size, rotation);
+    return this.editor.furniturePlacementAt(p, item, furnitureItem(item).size, rotation);
   }
 
   onHover(p: ToolPointer | null): void {
@@ -754,7 +764,7 @@ export class FurnitureTool implements Tool {
       this.ghost.position.set(
         placed.position[0],
         placed.position[1],
-        this.editor.elevation + catalog.elevation,
+        this.editor.elevation + this.editor.furnitureElevation(catalog.id, catalog.size, placed.position),
       );
       this.ghost.rotation.set(0, 0, placed.rotation);
     }

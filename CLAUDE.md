@@ -10,7 +10,7 @@ A monorepo for a growing portfolio of top-tier products that share foundations. 
 2. `docs/ROADMAP.md`: what's now and next
 3. The product's `README.md` and `docs/` (PRD, ARCHITECTURE, MILESTONES, …)
 
-Current state: **house-studio M1 done (walls; doors and windows; rooms, slabs and levels; plan view and dimensions; wall types with layers; the timed demo run). M2 in progress: slice 1, roofs; slice 2, stairs and slab openings; slice 3, materials; a tool library with WASD movement; and slice 4, furnishing, done.** Packages `doc-model`, `engine-3d`, `geometry`, `ui` and the editor app `products/house-studio/apps/web` exist. Next is M2 slice 5 (lighting), then the M2 demo run. `e2e/demo.spec.ts` scripts the M1 demo end to end; keep it passing.
+Current state: **house-studio M1 done (walls; doors and windows; rooms, slabs and levels; plan view and dimensions; wall types with layers; the timed demo run). M2 in progress: slice 1, roofs; slice 2, stairs and slab openings; slice 3, materials; a tool library with WASD movement; slice 4, furnishing; and slice 5, lighting, done.** Packages `doc-model`, `engine-3d`, `geometry`, `ui` and the editor app `products/house-studio/apps/web` exist. Next is the M2 demo run. `e2e/demo.spec.ts` scripts the M1 demo end to end; keep it passing.
 
 ## Commands
 
@@ -30,12 +30,12 @@ Windows note: pnpm's and Turborepo's task runners fail when the repo path is ver
 - `docs/IDEAS.md`: idea backlog. New product ideas from the user go here using the template.
 - `docs/decisions/NNNN-<slug>.md`: ADRs. Status `Proposed` → `Accepted` → `Superseded by NNNN`.
 
-## Stack (ADR 0001 to 0008, all Proposed)
+## Stack (ADR 0001 to 0009, all Proposed)
 
 In use: pnpm 12 workspaces with a version catalog (`pnpm-workspace.yaml`) · Turborepo · TypeScript 6.0 strict (pinned below 6.1 until typescript-eslint supports TS 7) · React 19 + Vite 8 · Three.js r187 `WebGPURenderer` (WebGL2 fallback) · Vitest 5 + Playwright · ESLint 10 + Prettier · `clipper2-ts` (Clipper2 booleans) and `earcut` (triangulation with holes), plain JavaScript inside `@keystone/geometry` (ADR 0006).
 Planned: Manifold for 3D booleans, when something needs them (roof–wall cleanup, dormers); there's no WASM yet · Web Workers for geometry and parsing · Tauri for desktop · Python only for ML services.
 
-Shared packages export TypeScript source directly (`"exports": "./src/index.ts"`); there is no package build step. pnpm enforces a minimum release age on dependencies: don't add `minimumReleaseAgeExclude` entries; pick an older version instead.
+Shared packages export TypeScript source directly (`"exports": "./src/index.ts"`); there is no package build step. `@keystone/engine-3d` also exports `./sun` and `./light`, pure and Three-free, for domain code and unit tests. pnpm enforces a minimum release age on dependencies: don't add `minimumReleaseAgeExclude` entries; pick an older version instead.
 
 ## Code conventions
 
@@ -70,8 +70,12 @@ Shared packages export TypeScript source directly (`"exports": "./src/index.ts"`
   - Its mesh and plan symbol are derived from the item's parts for its size; scene sync shares meshes by item and size, so never mutate a furniture geometry.
   - Placing and single-piece drags go through `editor.snapFurniture` (`placeFurniture`): against wall faces, into corners, else the grid. Change pieces through `addFurniture`, `updateFurniture`, `resizeFurniture`, `turnFurniture` and `setFurnitureItem`.
   - Furniture are elements: counted, moved with the selection, nudged and deleted. They don't follow walls that move.
+- **Lighting** (`domain/lighting.ts`, ADR 0009): the `Project`'s optional `site` (place, latitude, longitude, IANA time zone, `north` in the plan) and `lighting` (date, clock time, sky, exposure stops, interior `auto`/`on`/`off`); unset fields show defaults (`siteOf`, `lightingOf`). Change them only through `updateSite`, `setSitePlace` and `updateLighting` (pass a `mergeKey` for sliders).
+  - The sun's position is derived (`sunState`), never stored. Whether the 3D view shows the sun or the studio light is a per-browser preference (`toggleSunlight`), not document state.
+  - Light fittings are furniture catalog items with a `light` spec; a piece's optional `light` overrides on, lumens and kelvin, changed only through `setFurnitureLight`. Ceiling items (`mount: "ceiling"`) snap to a room's centre and take their elevation from its ceiling (`furnitureElevation`); keep that when adding ways to move or resize them.
+  - Lamps in the scene are Three lights with `userData.candela`, and glowing materials carry `userData.glow`; the viewport's `LightRig` sets their intensity. The exposure scales the lights, never `renderer.toneMappingExposure` (WebGPU applies that to the whole frame, helpers included). Lamps cast no shadows, so they never recompile materials.
 - **Dimensions** (`domain/dimensions.ts`) attach their ends to wall corners, faces, ends and opening jambs. The `keepDimensions` commit hook moves attached ends and deletes dimensions whose wall or opening is gone, in the same transaction; never patch them by hand. Dimensions are annotations: selectable and deletable, but not elements (not counted, not moved with a selection).
-- Add a `data-testid` for anything e2e tests must read. E2E tests can find a model point on screen with `window.houseStudioTest.toScreen(x, y, z)` or `toPlan(x, y)`, and read the materials the selected objects' meshes show with `selectedMeshMaterials()` (all read-only).
+- Add a `data-testid` for anything e2e tests must read. E2E tests can find a model point on screen with `window.houseStudioTest.toScreen(x, y, z)` or `toPlan(x, y)`, read the materials the selected objects' meshes show with `selectedMeshMaterials()`, and read how the 3D view is lit with `lighting()` (all read-only).
 
 ## Rules
 

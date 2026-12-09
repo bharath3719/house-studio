@@ -6,8 +6,9 @@ import { formatArea } from "../units";
 /**
  * Each room's name and area on the active level, at its most open point, in one view. Screen-space
  * like the drawing overlay, re-projected on every camera change. Clicking a label selects its room
- * (Shift adds it), handy since walls often hide a room's floor from the 3D camera; double-clicking
- * it puts the cursor in the room's name. While furniture is being placed they let clicks through.
+ * (Shift adds it), handy since walls often hide a room's floor from the 3D camera, unless a piece of
+ * furniture is under the click (a table, a ceiling light): then that is selected. Double-clicking it puts
+ * the cursor in the room's name. While furniture is being placed they let clicks through.
  */
 export function RoomLabels({ view }: { view: EditorView }) {
   const editor = useEditor();
@@ -37,8 +38,8 @@ export function RoomLabels({ view }: { view: EditorView }) {
             data-testid="room-label"
             disabled={room.id === null}
             onClick={(e) => {
-              const id = room.id;
-              if (!id) return;
+              if (!room.id) return;
+              const id = editor.furnitureAt(view, e.clientX, e.clientY) ?? room.id;
               if (e.shiftKey) editor.toggleSelected(id);
               else editor.select([id]);
               e.currentTarget.blur();

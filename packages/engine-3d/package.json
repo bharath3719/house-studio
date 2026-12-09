@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sun": "./src/sun.ts",
+    "./light": "./src/light.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

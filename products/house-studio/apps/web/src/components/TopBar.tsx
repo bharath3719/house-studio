@@ -91,6 +91,13 @@ export function TopBar() {
         onChange={(unitSystem) => editor.updateProject({ unitSystem }, "Change units")}
       />
       <ToolButton
+        icon="sun"
+        label={state.sunlight ? "Sun and sky: on (studio light when off)" : "Sun and sky"}
+        testId="sunlight-toggle"
+        active={state.sunlight}
+        onClick={() => editor.toggleSunlight()}
+      />
+      <ToolButton
         icon="gauge"
         label="Performance overlay"
         active={state.showPerf}

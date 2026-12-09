@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-09 (M2 slice 4, furnishing)
+Status: Draft · Last updated: 2026-12-09 (M2 slice 5, lighting)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -366,9 +366,56 @@ That check found and fixed four things:
 - Pieces against a wall stay put when the wall moves; they don't follow it as openings do.
 - No imported models (M3, as `Asset` entities), no licensed packs, and no per-part finishes beyond the two slots.
 - No `InstancedMesh`; shared buffers only. Draw calls in a fully furnished 3-storey house aren't measured yet.
-- No light fittings that light the room (slice 5), no counters that join across units, no curtains or blinds hung on windows.
+- No counters that join across units, no curtains or blinds hung on windows. (Light fittings that light the room came in slice 5.)
 
 Not checked by eye: the WebGL2 fallback, Safari, Firefox, dragging a card onto the 3D view (the Playwright test drags onto the plan).
+
+### Slice 5: Lighting ✔ (2026-12-09)
+
+Design in [ADR 0009](../../../docs/decisions/0009-lighting-sun-sky-and-light-fittings.md): the project has a site and a moment; the sun, the sky and its environment are worked out from them in physical units; interior lights are light fittings from the furniture catalog.
+
+- `Project` gained `site` (place, latitude, longitude, time zone, north) and `lighting` (date, time, sky, exposure, interior lamps); `Furniture` gained `light` (on, lumens, kelvin). Document schema v11 (v10 loads unchanged). Unset fields show defaults: a city picked from a list of about 90 by the browser's time zone (worked out locally), north up the plan, today at 15:00, a clear sky, lamps on Auto.
+- `@keystone/engine-3d` gained, pure and unit-tested:
+  - `solarPosition` and `sunTimes` (NOAA's equations, with refraction), and time-zone conversions that get daylight saving right.
+  - `daylight` (sun and sky illuminance by altitude and sky kind, through twilight to night), `adaptedExposure`, `kelvinToRgb`, `candela`, and a CPU port of the Preetham sky's light (`preethamIrradiance`).
+  - A `LightRig`: the studio rig, or the sun (colour and lux by altitude), a Preetham sky with clouds scaled to its illuminance, and a PMREM environment from that sky. The shadow box is fitted to the visible model. The exposure scales every light rather than the frame, so the grid and helper lines keep their colours. Lamps are batched (`DynamicLighting`), so adding one doesn't recompile materials.
+- The sun button in the top bar switches the 3D view between the studio light and the site's sun, sky and lamps (kept per browser). A bar over the 3D view shows the place, the date, a time slider (dragging it is one undo step) and sunrise and sunset.
+- The project inspector's **Sun and sky** panel has the 3D light, the place (by region), latitude and longitude (`33.87 S` or `-33.87`), time zone, north (degrees clockwise from up the plan), date, time (`3:05 pm` works), sky (clear, hazy, overcast), exposure in stops, lamps (Auto, On, Off), and where the sun is and when it rises and sets.
+- Light fittings: the catalog's new Lighting category has a ceiling light, a pendant, a recessed downlight, a wall light, a table lamp and the floor lamp, each with a lamp (a spot shining down its cone, or a point), lumens and a colour temperature, and an opal diffuser that glows while it shines.
+  - Ceiling fittings go to the middle of the room under the pointer and hang from that room's ceiling; they keep to the ceiling when moved, swapped or made taller.
+  - Their **Light** panel switches them on or off and sets the brightness (lumens) and the colour (Warm, Soft, Neutral, Cool, or any kelvin).
+  - On Auto, lamps come on when the sun is under 6°.
+- The plan shows a north arrow, turned by the site's north.
+- Room labels now let clicks through to a piece of furniture under them, so a light hung at a room's label (or a table under it) can be selected.
+- Shared packages: `@keystone/engine-3d` exports `./sun` and `./light` as Three-free subpaths for domain code; `@keystone/ui` gained sun, bulb and compass icons.
+
+**Verified:** 433 unit tests and 26 Playwright tests.
+
+- 39 new unit tests:
+  - The sun: Greenwich at the solstice, the equator at the equinox, Sydney's noon sun in the north, morning east and evening west, the equation of time, refraction at sunrise, London's midsummer sunrise and sunset, the right local day from Los Angeles to Apia, polar day and night at Tromsø, and time-zone conversions across a daylight-saving gap.
+  - Light: daylight by altitude, haze and overcast, exposure, kelvin, candela; the Preetham port's colour, its dimming with the sun and its clouds.
+  - The domain: default sites (a time-zone alias included), places, coordinates and north written and read, today's date across time zones, real dates, lighting defaults, clock times, sun directions with north turned, London's midsummer sun, lamps on Auto, every fitting's lamp inside its size and in range with a glowing diffuser, lamp overrides, room centres in a rectangle and an L, ceiling placement and height. Schema v11.
+- 1 new Playwright test: London picked, a midsummer date and time with the sun's position and day checked; north turned and undone with the plan's arrow; the sun turned on in split view with its bar; dragging the time as one undo step; night with the exposure opened up; a ceiling light placed in the middle of a room at its ceiling, its lamp lit, its brightness and colour changed, an out-of-range colour refused, switched off and undone; Lamps Off and Auto; a reload keeping the site, the moment and the sun view; back to the studio light.
+- Every earlier Playwright test, the M1 demo included, still passes.
+
+Checked by eye in the built-in browser on WebGPU, on a furnished one-storey house: afternoon and noon sun with cast shadows and a blue sky with clouds; sunset with an orange horizon; night with a ceiling light lighting its room and its diffuser glowing; the Light panel; the plan's north arrow.
+
+That check found and fixed four things:
+
+- Shade came out strongly blue: the environment now keeps 40% of the sky's colour.
+- At sunset the scene went black, because the sky shader dims itself as the sun sets and a fixed scale counted that twice; the sky is now scaled by its own light worked out on the CPU.
+- At night the grid and helper lines blew out to white, because WebGPU applies the renderer's exposure to the whole frame; the exposure now scales the lights instead.
+- 3000 K lamps looked orange; lamp colours now show halfway to white, as eyes adapted to lamplight see them.
+
+**Not yet:**
+
+- No user HDRI or EXR environments (with imported assets in M3), no cascaded shadow maps, no ambient occlusion: interiors lit by the sky look brighter than real ones, and rooms with no lamps go black at night.
+- Lamps cast no shadows and don't light through walls correctly (light passes through walls with no shadow, though a wall's back face is unlit).
+- Ceiling fittings don't follow a room's ceiling height when it changes later, only when placed, moved, swapped or resized.
+- No sun-path diagram, no shadow study animation, no per-room lamp switching, and no light on the plan.
+- The place list is a built-in set of cities; there's no map or search, though any latitude, longitude and time zone can be typed.
+
+Not checked by eye: the WebGL2 fallback, Safari, Firefox, hazy and overcast skies, a wall light, a table lamp or a pendant lit at night, frame time with many lamps.
 
 ## M3: Import v1 + exports → **MVP, private beta**
 

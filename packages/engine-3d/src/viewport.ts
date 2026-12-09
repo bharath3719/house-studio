@@ -1,24 +1,20 @@
+import type { Mesh } from "three";
 import {
   Box3,
   BufferGeometry,
   Color,
-  DirectionalLight,
   EdgesGeometry,
   Float32BufferAttribute,
   GridHelper,
   Group,
-  HemisphereLight,
   LineBasicMaterial,
   LineSegments,
-  Mesh,
   NeutralToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
   Plane,
-  PlaneGeometry,
   Raycaster,
   Scene,
-  ShadowMaterial,
   Sphere,
   Vector2,
   Vector3,
@@ -27,7 +23,9 @@ import {
 } from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { DynamicLighting } from "three/addons/lighting/DynamicLighting.js";
 import { createModelRoot, modelToWorld, worldToModel, type ModelPoint } from "./coords";
+import { LightRig, type SunLighting } from "./lightRig";
 import { walkDelta } from "./navigation";
 
 export type RenderBackend = "WebGPU" | "WebGL2";
@@ -66,15 +64,20 @@ export interface ViewportOptions {
 
 const DEFAULT_CAMERA = new Vector3(14, 11, 16);
 const noRaycast = () => {};
+/** Lamps batched without recompiling materials as they come and go; more than this per kind cost a recompile. */
+const MAX_BATCHED_LAMPS = 64;
+
 /** The grid floats just above its floor (m) so it never fights with the ground. */
 const GRID_LIFT = 0.0005;
 
 /**
- * A 3D viewport: renderer, camera, orbit controls, lighting, ground grid,
- * entity objects (keyed by id), picking and selection/hover highlighting.
+ * A 3D viewport: renderer, camera, orbit controls, lighting (a studio rig, or the site's sun and sky; see
+ * {@link LightRig}), ground grid, entity objects (keyed by id), picking and selection/hover highlighting.
  *
  * Rendering is on demand: a frame is drawn only when something changed.
- * Objects are added in model space (mm, Z-up) under {@link Viewport.modelRoot}.
+ * Objects are added in model space (mm, Z-up) under {@link Viewport.modelRoot}. Lights an object carries
+ * with `userData.candela` are lamps: they shine only under the sun rig with lamps on (see
+ * {@link Viewport.setLighting}).
  */
 export class Viewport {
   readonly scene = new Scene();
@@ -103,6 +106,9 @@ export class Viewport {
   private gridMinor: LineBasicMaterial | null = null;
   private grids: Group | null = null;
   private gridMajor: LineBasicMaterial | null = null;
+  private readonly lights: LightRig;
+  /** Bumped whenever objects are added, removed, reshaped or moved, so the shadow box refits. */
+  private contentVersion = 0;
   private dirty = true;
   private frameHandle = 0;
   private disposed = false;
@@ -134,6 +140,10 @@ export class Viewport {
     renderer.toneMapping = NeutralToneMapping;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap; // PCFSoft is not supported by the WebGPU renderer
+    renderer.lighting = new DynamicLighting({
+      maxPointLights: MAX_BATCHED_LAMPS,
+      maxSpotLights: MAX_BATCHED_LAMPS,
+    });
 
     renderer.setClearColor(0x000000, 0);
     this.scene.background = options.background ? new Color(options.background) : null;
@@ -162,6 +172,7 @@ export class Viewport {
     );
     this.hoverMaterial = this.own(new LineBasicMaterial({ color: options.hoverColor ?? "#7ea6f7" }));
 
+    this.lights = new LightRig(this.scene, renderer, () => this.requestRender());
     this.buildEnvironment();
     this.setGridColors(options.gridColor ?? "#9aa3b2", options.gridMajorColor ?? "#7d8796");
     this.scene.add(this.modelRoot);
@@ -187,8 +198,9 @@ export class Viewport {
     object.userData.entityId = id;
     this.objects.set(id, object);
     this.modelRoot.add(object);
+    this.lights.applyLamps(object);
     this.refreshHighlight(id);
-    this.requestRender();
+    this.contentChanged();
   }
 
   /** Detaches an entity's object. The caller owns and disposes its resources. */
@@ -200,16 +212,24 @@ export class Viewport {
     this.objects.delete(id);
     this.selection.delete(id);
     if (this.hover === id) this.hover = null;
-    this.requestRender();
+    this.contentChanged();
   }
 
   get(id: string): Object3D | undefined {
     return this.objects.get(id);
   }
 
-  /** Call after changing an object's geometry so highlights follow. Transforms need no call. */
+  /** Call after changing an object's geometry so highlights and lamps follow. */
   refresh(id: string): void {
+    const object = this.objects.get(id);
+    if (object) this.lights.applyLamps(object);
     this.refreshHighlight(id);
+    this.contentChanged();
+  }
+
+  /** Call after moving objects (a transform alone), so the sun's shadows cover where they went. */
+  contentChanged(): void {
+    this.contentVersion++;
     this.requestRender();
   }
 
@@ -219,6 +239,31 @@ export class Viewport {
     this.overlay = object;
     if (object) this.modelRoot.add(object);
     this.requestRender();
+  }
+
+  // ── Lighting ──────────────────────────────────────────────────
+
+  /**
+   * Lights the scene with the studio rig (null: even light for modelling, over the page's background) or
+   * the site's sun, sky and lamps (see {@link SunLighting}).
+   */
+  setLighting(lighting: SunLighting | null): void {
+    this.lights.set(lighting);
+  }
+
+  /** True while the site's sun lights the scene. */
+  get sunlit(): boolean {
+    return this.lights.sunlit;
+  }
+
+  /** The exposure frames are drawn with: 1 in the studio, more as the sun goes down. */
+  get exposure(): number {
+    return this.lights.appliedExposure;
+  }
+
+  /** The sun light's strength and where it shines from (world space, m), for tests. */
+  get sunLight(): { readonly intensity: number; readonly position: Readonly<Vector3> } {
+    return this.lights.sun;
   }
 
   // ── Selection & hover ─────────────────────────────────────────
@@ -451,6 +496,7 @@ export class Viewport {
   private render(): void {
     this.dirty = false;
     const start = performance.now();
+    this.lights.beforeRender(this.camera, this.objects.values(), this.contentVersion);
     this.renderer.render(this.scene, this.camera);
     const frameMs = performance.now() - start;
     if (this.statsListeners.size === 0) return;
@@ -477,28 +523,8 @@ export class Viewport {
     this.emitViewChange();
   }
 
+  /** The ground grid and axes; the lights and the ground are the {@link LightRig}'s. */
   private buildEnvironment(): void {
-    const hemi = new HemisphereLight("#ffffff", "#b9b3a8", 1.2);
-    const sun = new DirectionalLight("#ffffff", 2.4);
-    sun.position.set(18, 30, 12);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25, near: 1, far: 90 });
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.02;
-    this.scene.add(hemi, sun, sun.target);
-
-    // Invisible ground that only shows shadows.
-    const ground = new Mesh(
-      this.own(new PlaneGeometry(400, 400)),
-      this.own(new ShadowMaterial({ opacity: 0.14 })),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    ground.raycast = noRaycast;
-    ground.userData.helper = true;
-    this.scene.add(ground);
-
     const grids = new Group();
     grids.position.y = GRID_LIFT;
     this.grids = grids;
@@ -552,6 +578,7 @@ export class Viewport {
     this.resizeObserver.disconnect();
     this.controls.dispose();
     for (const id of [...this.highlights.keys()]) this.clearHighlight(id);
+    this.lights.dispose();
     for (const resource of this.owned) resource.dispose();
     this.statsListeners.clear();
     this.viewListeners.clear();

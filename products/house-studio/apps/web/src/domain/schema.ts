@@ -7,11 +7,46 @@ import { DEFAULT_WALL_TYPE_ID, ensureWallTypes, libraryWallType, wallTypeThickne
 export type { Vec2 };
 export type Vec3 = readonly [number, number, number];
 
+/** Where the house stands and which way it faces, for the sun (ADR 0009). */
+export interface SiteSettings {
+  /** What to call the place, e.g. "Bengaluru"; empty once a latitude or longitude is typed. */
+  readonly place: string;
+  /** Degrees, north positive. */
+  readonly latitude: number;
+  /** Degrees, east positive. */
+  readonly longitude: number;
+  /** The IANA time zone its clocks keep, e.g. "Asia/Kolkata". */
+  readonly timeZone: string;
+  /** Which way true north is in the plan, radians counter-clockwise from +x: π/2 when the plan's up is north. */
+  readonly north: number;
+}
+
+/** How clear the sky is: a clear blue sky, a hazy one, or cloud that hides the sun. */
+export type SkyKind = "clear" | "hazy" | "overcast";
+/** Whether light fittings shine: always, never, or once the sun is low (`auto`). */
+export type InteriorLights = "auto" | "on" | "off";
+
+/** The moment and conditions the sun lighting shows; each unset field shows its default (ADR 0009). */
+export interface LightingSettings {
+  /** The day, `YYYY-MM-DD`. Unset: today at the site. */
+  readonly date?: string;
+  /** Clock time at the site, minutes after midnight. Unset: 15:00. */
+  readonly time?: number;
+  readonly sky?: SkyKind;
+  /** Brighter or darker than the automatic exposure, stops. */
+  readonly exposure?: number;
+  readonly interior?: InteriorLights;
+}
+
 /** Project-wide settings. Exactly one per document, with a fixed id. */
 export interface ProjectEntity extends Entity {
   readonly kind: "Project";
   readonly name: string;
   readonly unitSystem: UnitSystem;
+  /** Where the house is. Unset: a place picked from this browser's time zone (ADR 0009). */
+  readonly site?: SiteSettings;
+  /** The moment and sky the sun lighting shows. */
+  readonly lighting?: LightingSettings;
 }
 
 /**
@@ -131,6 +166,15 @@ export interface RoofFinishes {
 export interface StairFinishes {
   readonly treads?: string;
 }
+/** A light fitting's lamp where a piece differs from its catalog item: unset fields show the item's (ADR 0009). */
+export interface FurnitureLight {
+  /** False: switched off. */
+  readonly on?: boolean;
+  readonly lumens?: number;
+  /** Colour temperature, kelvin. */
+  readonly kelvin?: number;
+}
+
 /** A piece of furniture's two finishes: its main material and its trim (legs, handles, frame, taps). */
 export interface FurnitureFinishes {
   readonly main?: string;
@@ -368,6 +412,8 @@ export interface FurnitureEntity extends Entity {
   readonly size: Vec3;
   /** Its main and trim materials, by id; unset ones show the item's defaults. */
   readonly finishes?: FurnitureFinishes;
+  /** Light fittings: its lamp, where it differs from the item's. */
+  readonly light?: FurnitureLight;
 }
 
 export type HouseEntity =
@@ -463,7 +509,9 @@ export const HOUSE_SCHEMA: Schema = {
   // layer materials keep their ids as library materials, so v8 documents copy in the ones their wall
   // types use and otherwise load unchanged (ADR 0007).
   // v10 (M2 slice 4): adds Furniture entities; v9 documents have none, so they upgrade unchanged (ADR 0008).
-  version: 10,
+  // v11 (M2 slice 5): adds the project's site and lighting and a lamp on light fittings, all optional, so v10
+  // documents upgrade unchanged (ADR 0009).
+  version: 11,
   migrations: {
     1: (doc) => doc,
     2: (doc) => doc,
@@ -482,6 +530,7 @@ export const HOUSE_SCHEMA: Schema = {
     7: (doc) => doc,
     8: (doc) => ({ ...doc, entities: ensureMaterials(doc.entities as HouseEntity[]) }),
     9: (doc) => doc,
+    10: (doc) => doc,
   },
 };
 
@@ -512,6 +561,8 @@ export function createProject(init: Partial<Omit<ProjectEntity, "id" | "kind">> 
     kind: "Project",
     name: init.name ?? "Untitled house",
     unitSystem: init.unitSystem ?? defaultUnitSystem(),
+    ...(init.site ? { site: init.site } : {}),
+    ...(init.lighting ? { lighting: init.lighting } : {}),
   };
 }
 
@@ -663,6 +714,7 @@ export function createFurniture(
     rotation: init.rotation ?? 0,
     size: init.size,
     ...(init.finishes ? { finishes: init.finishes } : {}),
+    ...(init.light ? { light: init.light } : {}),
   };
 }
 

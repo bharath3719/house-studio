@@ -1,4 +1,4 @@
-import { add, dot, sub, type Vec2 } from "@keystone/geometry";
+import { add, centroid, closestPointOnSegment, containsPoint, dot, sub, type Vec2 } from "@keystone/geometry";
 import { furnitureItem } from "./furnitureCatalog";
 import { furniturePlanStrokes, type PlanStroke } from "./furnitureModel";
 import type { FurnitureEntity, Vec3 } from "./schema";
@@ -167,6 +167,60 @@ export function placeFurniture(
     corner,
   };
 }
+
+/** How far a point inside a room is from its nearest edge. */
+function clearance(polygon: readonly Vec2[], p: Vec2): number {
+  let best = Infinity;
+  for (let i = 0; i < polygon.length; i++)
+    best = Math.min(best, closestPointOnSegment(p, polygon[i]!, polygon[(i + 1) % polygon.length]!).distance);
+  return best;
+}
+
+/**
+ * Where a ceiling light goes in a room: the middle of its outline when that's about as open as its most open
+ * point `open` (where its label goes), else that point. A rectangle's most open points run along a ridge,
+ * and the search can settle anywhere on it; its middle is where a light is wanted. In an L the middle can be
+ * near the inside corner, so the open point wins. Whole mm.
+ */
+export function roomCentre(polygon: readonly Vec2[], open: Vec2): Vec2 {
+  if (polygon.length < 3) return open;
+  const c = centroid(polygon as Vec2[]);
+  const middle: Vec2 = [Math.round(c[0]), Math.round(c[1])];
+  if (!containsPoint(polygon as Vec2[], middle)) return open;
+  return clearance(polygon, middle) >= 0.9 * clearance(polygon, open) ? middle : open;
+}
+
+/**
+ * Where a ceiling fitting goes when the pointer is at `point`: on the centre of a room (its most open
+ * point, where a light usually hangs) within reach, else on the grid, keeping `rotation`. Exactly there
+ * with `free`.
+ */
+export function placeCeilingFitting(
+  point: Vec2,
+  rotation: number,
+  centres: readonly Vec2[],
+  options: FurniturePlacementOptions,
+): FurniturePlacement {
+  if (options.free) return { position: point, rotation, face: null, corner: false };
+  let best: Vec2 | null = null;
+  let nearest = options.reach;
+  for (const c of centres) {
+    const d = Math.hypot(c[0] - point[0], c[1] - point[1]);
+    if (d <= nearest) {
+      nearest = d;
+      best = c;
+    }
+  }
+  return {
+    position: best ?? [snapTo(point[0], options.step), snapTo(point[1], options.step)],
+    rotation,
+    face: null,
+    corner: false,
+  };
+}
+
+/** How high a ceiling fitting's underside is for it to hang `height` tall from a ceiling, mm. */
+export const ceilingElevation = (height: number, ceiling: number): number => Math.max(0, ceiling - height);
 
 /** A quarter turn counter-clockwise, kept within (−π, π]. */
 export function quarterTurn(rotation: number): number {

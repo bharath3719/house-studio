@@ -26,6 +26,26 @@ export function saveViewMode(mode: ViewMode): void {
   }
 }
 
+/** Browser storage key for sun lighting in the 3D view (ADR 0009): a per-viewer preference too. */
+const SUNLIGHT_KEY = "house-studio:sunlight";
+
+/** Whether the 3D view showed the site's sun last time in this browser; the studio light by default. */
+export function loadSunlight(): boolean {
+  try {
+    return localStorage.getItem(SUNLIGHT_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+export function saveSunlight(on: boolean): void {
+  try {
+    localStorage.setItem(SUNLIGHT_KEY, on ? "on" : "off");
+  } catch {
+    // A preference only: fine to lose.
+  }
+}
+
 /**
  * A view of the model the editor can take input from: the 3D viewport or the 2D plan. Tools work
  * through this, so they behave the same in either. Screen points are client pixels.

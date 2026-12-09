@@ -64,6 +64,7 @@ import { gapSides } from "../editor/openingPlacement";
 import { useSignal } from "../lib/signal";
 import { FurnitureCatalog } from "./FurnitureCatalog";
 import { FinishField, MaterialGrid, Swatch, type FinishFieldProps } from "./MaterialPicker";
+import { LightPanel, SunPanel } from "./SunAndSky";
 import { formatAngle, formatArea, formatLength, parseAngle, parseLength, type UnitSystem } from "../units";
 
 const JUSTIFY_OPTIONS = [
@@ -170,6 +171,7 @@ export function Inspector() {
       return (
         <>
           <FurnitureInspector pieces={[element]} />
+          <LightPanel pieces={[element]} />
           <FinishesPanel items={[element]} />
         </>
       );
@@ -190,6 +192,7 @@ export function Inspector() {
       return (
         <>
           <FurnitureInspector pieces={furniture} />
+          <LightPanel pieces={furniture} />
           <FinishesPanel items={furniture} />
         </>
       );
@@ -1120,8 +1123,9 @@ function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) 
       </div>
       {UNIT_HINT}
       <p className="inspector__hint">
-        Parts follow the size: a wider sofa gets more seat, not thicker arms. Drag a piece to move it; near a
-        wall it stands against it.
+        {single && furnitureItem(single.item).mount === "ceiling"
+          ? "Hangs from the ceiling: it goes to the middle of a room, and keeps to the ceiling as it moves."
+          : "Parts follow the size: a wider sofa gets more seat, not thicker arms. Drag a piece to move it; near a wall it stands against it."}
       </p>
     </Panel>
   );
@@ -1889,6 +1893,7 @@ function ProjectInspector() {
           <dd>{editor.backend}</dd>
         </dl>
       </Panel>
+      <SunPanel />
       <Panel title="Controls">
         <ul className="shortcuts">
           <li>
@@ -1946,6 +1951,10 @@ function ProjectInspector() {
           <li>
             <Kbd>PgUp</Kbd>
             <Kbd>PgDn</Kbd> Level up or down
+          </li>
+          <li>
+            The sun button in the top bar lights the 3D view with the site&apos;s sun and sky; drag the time
+            along the bar under it
           </li>
           <li>Click a floor to select its room, a roof to select the roof</li>
           <li>Drag to orbit (pan in the plan), right-drag to pan, scroll to zoom</li>
