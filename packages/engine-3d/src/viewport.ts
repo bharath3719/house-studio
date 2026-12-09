@@ -45,6 +45,8 @@ export interface PickHit {
   id: string;
   /** Hit point in model space (mm, Z-up). */
   point: ModelPoint;
+  /** The `userData.part` of the hit mesh or its nearest parent that has one, below the entity's object. */
+  part?: string;
 }
 
 export interface ViewportOptions {
@@ -298,14 +300,16 @@ export class Viewport {
       if (!(hit.object as Mesh).isMesh || hit.object.userData.helper) continue;
       let node: Object3D | null = hit.object;
       let shown = true;
+      let part: string | undefined;
       while (node && node.userData.entityId === undefined) {
         shown &&= node.visible;
+        part ??= node.userData.part as string | undefined;
         node = node.parent;
       }
       if (!node || !shown) continue;
       const id = node.userData.entityId as string;
       if (accept && !accept(id)) return null;
-      return { id, point: worldToModel(hit.point) };
+      return { id, point: worldToModel(hit.point), ...(part ? { part } : {}) };
     }
     return null;
   }

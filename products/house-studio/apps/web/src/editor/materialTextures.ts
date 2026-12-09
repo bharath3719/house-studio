@@ -145,11 +145,17 @@ function paint(
           default: {
             c.fillStyle = tone;
             c.fillRect(X, Y, Wd, Ht);
-            h.fillStyle = grey(H.edge);
-            h.fillRect(X, Y, Wd, Ht);
-            const inset = Math.min(Math.max(1, 1.5 * k * Math.max(2, m.jointWidth)), Wd / 4, Ht / 4);
-            h.fillStyle = grey(H.face);
-            h.fillRect(X + inset, Y + inset, Wd - 2 * inset, Ht - 2 * inset);
+            if (m.jointWidth > 0) {
+              h.fillStyle = grey(H.edge);
+              h.fillRect(X, Y, Wd, Ht);
+              const inset = Math.min(Math.max(1, 1.5 * k * Math.max(2, m.jointWidth)), Wd / 4, Ht / 4);
+              h.fillStyle = grey(H.face);
+              h.fillRect(X + inset, Y + inset, Wd - 2 * inset, Ht - 2 * inset);
+            } else {
+              // Units with no joints between them (solid wood) meet flush: no bevel at their edges.
+              h.fillStyle = grey(H.face);
+              h.fillRect(X, Y, Wd, Ht);
+            }
             if (m.pattern === "planks") grain(c, unit, tone, X, Y, Wd, Ht);
           }
         }

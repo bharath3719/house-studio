@@ -10,6 +10,7 @@ import {
   Select,
 } from "@keystone/ui";
 import { useEffect, useRef } from "react";
+import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, furnitureItem } from "../domain/furnitureCatalog";
 import { openingType, openingTypesOf, type OpeningCategory } from "../domain/openingTypes";
 import { roofShapeOf, turnRoof, type RoofShapeName } from "../domain/roofs";
 import { STAIR_LIMITS, stairRisersFor, stairWarnings, type StairWarning } from "../domain/stairs";
@@ -18,6 +19,7 @@ import { MIN_LAYER_THICKNESS, wallTypeThickness } from "../domain/wallTypes";
 import {
   isDimension,
   isElement,
+  isFurniture,
   isOpening,
   isRoof,
   isRoom,
@@ -26,6 +28,7 @@ import {
   MAX_ROOF_PITCH,
   MIN_BLOCK_SIZE,
   MIN_CEILING_HEIGHT,
+  MIN_FURNITURE_SIZE,
   MIN_OPENING_SIZE,
   MIN_ROOF_PITCH,
   MIN_ROOF_THICKNESS,
@@ -38,6 +41,7 @@ import {
   MIN_WALL_THICKNESS,
   type BlockEntity,
   type DimensionEntity,
+  type FurnitureEntity,
   type LevelEntity,
   type MaterialCategory,
   type OpeningEntity,
@@ -58,6 +62,7 @@ import type { Editor } from "../editor/Editor";
 import { useEditor } from "../editor/context";
 import { gapSides } from "../editor/openingPlacement";
 import { useSignal } from "../lib/signal";
+import { FurnitureCatalog } from "./FurnitureCatalog";
 import { FinishField, MaterialGrid, Swatch, type FinishFieldProps } from "./MaterialPicker";
 import { formatAngle, formatArea, formatLength, parseAngle, parseLength, type UnitSystem } from "../units";
 
@@ -116,6 +121,7 @@ export function Inspector() {
   useSignal(editor.openingSettings);
   useSignal(editor.roofSettings);
   useSignal(editor.stairSettings);
+  useSignal(editor.furnitureSettings);
   const elements = selection.map((id) => editor.store.get(id)).filter(isElement);
   const rooms = selection.map((id) => editor.store.get(id)).filter(isRoom);
   const dims = selection.map((id) => editor.store.get(id)).filter(isDimension);
@@ -160,6 +166,13 @@ export function Inspector() {
           <FinishesPanel items={[element]} />
         </>
       );
+    if (isFurniture(element))
+      return (
+        <>
+          <FurnitureInspector pieces={[element]} />
+          <FinishesPanel items={[element]} />
+        </>
+      );
     return <BlockInspector block={element as BlockEntity} />;
   }
   if (elements.length + rooms.length + dims.length > 1) {
@@ -170,6 +183,14 @@ export function Inspector() {
           <WallsInspector walls={walls} />
           <FinishesPanel items={walls} />
           <WallLayersPanel walls={walls} />
+        </>
+      );
+    const furniture = elements.filter(isFurniture);
+    if (furniture.length === elements.length && !rooms.length && !dims.length)
+      return (
+        <>
+          <FurnitureInspector pieces={furniture} />
+          <FinishesPanel items={furniture} />
         </>
       );
     const extras = [
@@ -197,6 +218,7 @@ export function Inspector() {
   if (tool === "roof") return <RoofToolInspector />;
   if (tool === "stair") return <StairToolInspector />;
   if (tool === "paint") return <PaintToolInspector />;
+  if (tool === "furniture") return <FurnitureCatalog />;
   return <ProjectInspector />;
 }
 
@@ -728,12 +750,16 @@ function LayerList({
 const LAYER_CATEGORIES: readonly MaterialCategory[] = ["masonry", "concrete", "core", "plaster", "wood"];
 
 /** Categories listed first when picking each finish. */
-const PREFER: Record<"floor" | "walls" | "ceiling" | "covering" | "treads", readonly MaterialCategory[]> = {
+const PREFER: Record<
+  "floor" | "walls" | "ceiling" | "covering" | "treads" | "furniture",
+  readonly MaterialCategory[]
+> = {
   floor: ["wood", "tile", "stone", "concrete"],
   walls: ["paint", "plaster", "tile", "wood"],
   ceiling: ["paint", "plaster", "wood"],
   covering: ["roofing", "metal"],
   treads: ["wood", "stone", "tile", "concrete"],
+  furniture: ["fabric", "wood", "metal", "tile", "stone"],
 };
 
 /** Labels for a wall's two faces: the rooms each looks into, "Outside", or left and right for a free wall. */
@@ -748,7 +774,7 @@ function faceLabels(editor: Editor, wall: WallEntity): Record<WallSide, string> 
     : labels;
 }
 
-type Finishable = WallEntity | RoomEntity | RoofEntity | StairEntity;
+type Finishable = WallEntity | RoomEntity | RoofEntity | StairEntity | FurnitureEntity;
 
 /** The finish fields for a selection of one kind. */
 function finishFields(editor: Editor, items: readonly Finishable[]): FinishFieldProps[] {
@@ -792,6 +818,28 @@ function finishFields(editor: Editor, items: readonly Finishable[]): FinishField
       ];
     case "Stair":
       return [{ label: "Treads", testId: "finish-treads", targets: on("treads"), prefer: PREFER.treads }];
+    case "Furniture": {
+      const kinds = new Set(items.map((f) => (f as FurnitureEntity).item));
+      const slots = furnitureItem(first.item).slots;
+      const same = kinds.size === 1;
+      const trim = items.every((f) => furnitureItem((f as FurnitureEntity).item).slots.trim);
+      const fields: FinishFieldProps[] = [
+        {
+          label: same ? slots.main.label : "Main",
+          testId: "finish-main",
+          targets: on("main"),
+          prefer: PREFER.furniture,
+        },
+      ];
+      if (trim)
+        fields.push({
+          label: same && slots.trim ? slots.trim.label : "Trim",
+          testId: "finish-trim",
+          targets: on("trim"),
+          prefer: PREFER.furniture,
+        });
+      return fields;
+    }
   }
 }
 
@@ -800,6 +848,8 @@ const FINISH_HINTS: Record<Finishable["kind"], string> = {
   Room: "Walls finishes every wall face in the room; a face set on its own wall keeps that.",
   Roof: "The covering is on the roof’s top and eaves; the gable walls under it keep the walls’ finish.",
   Stair: "Treads, risers and landings all take the stair’s finish.",
+  Furniture:
+    "Each piece shows its catalog finishes unless they’re set here; metal and glass parts keep theirs.",
 };
 
 /** The surfaces of the selected walls, rooms, roof or stair and what they're finished with. */
@@ -835,7 +885,9 @@ function PaintToolInspector() {
           <span>{material.name}</span>
         </div>
         <p className="inspector__text" data-testid="paint-target">
-          {target ? `Click to paint ${target.label}.` : "Point at a wall face, floor, roof or stair."}
+          {target
+            ? `Click to paint ${target.label}.`
+            : "Point at a wall face, floor, roof, stair or piece of furniture."}
         </p>
         <MaterialGrid
           value={id}
@@ -846,7 +898,7 @@ function PaintToolInspector() {
       </Panel>
       <Panel title="Painting">
         <ul className="shortcuts">
-          <li>Click a wall face, floor, roof or stair to finish it</li>
+          <li>Click a wall face, floor, roof, stair or piece of furniture to finish it</li>
           <li>
             <Kbd>Shift</Kbd>-click a wall to paint every wall in the room it faces
           </li>
@@ -939,6 +991,139 @@ function WallToolInspector() {
         </ul>
       </Panel>
     </>
+  );
+}
+
+/** Catalog items for the type list, under their categories. */
+const FURNITURE_OPTIONS = FURNITURE_CATALOG.map((i) => ({
+  value: i.id,
+  label: i.name,
+  group: FURNITURE_CATEGORIES.find((c) => c.id === i.category)?.name,
+}));
+
+/** The same value across pieces, or null when they differ. */
+function common<T>(values: readonly T[]): T | null {
+  return values.every((v) => v === values[0]) ? (values[0] ?? null) : null;
+}
+
+/** One piece of furniture, or several: what they are, their size and height off the floor, and turning. */
+function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) {
+  const editor = useEditor();
+  const units = editor.units;
+  const ids = pieces.map((f) => f.id);
+  const single = pieces.length === 1 ? pieces[0]! : null;
+  const item = common(pieces.map((f) => f.item));
+  const known = item !== null && furnitureItem(item).id === item;
+  const sizeField = (axis: 0 | 1 | 2, testId: string) => (id: string) => {
+    const value = common(pieces.map((f) => f.size[axis]));
+    return (
+      <CommitInput
+        id={id}
+        testId={testId}
+        value={value === null ? "" : formatLength(value, units)}
+        onCommit={(text) => {
+          const mm = readLength(text, units, MIN_FURNITURE_SIZE);
+          return mm !== null && editor.resizeFurniture(ids, axis, mm);
+        }}
+      />
+    );
+  };
+  const elevation = common(pieces.map((f) => f.elevation));
+  return (
+    <Panel title={single ? "Furniture" : `${pieces.length} pieces of furniture`}>
+      {single ? (
+        <Field label="Name">
+          {(id) => (
+            <CommitInput
+              id={id}
+              testId="furniture-name"
+              value={single.name}
+              onCommit={(text) => editor.updateFurniture(ids, { name: text.trim() }, "Rename furniture")}
+            />
+          )}
+        </Field>
+      ) : null}
+      <Field label="Type">
+        {(id) => (
+          <Select
+            id={id}
+            testId="furniture-type"
+            value={known ? item : ""}
+            placeholder={item === null ? "Mixed" : "Unknown piece"}
+            options={FURNITURE_OPTIONS}
+            onChange={(next) => editor.setFurnitureItem(ids, next)}
+          />
+        )}
+      </Field>
+      {single
+        ? ([0, 1] as const).map((axis) => (
+            <Field key={axis} label={axis ? "Position Y" : "Position X"}>
+              {(id) => (
+                <CommitInput
+                  id={id}
+                  testId={axis ? "furniture-y" : "furniture-x"}
+                  value={formatLength(single.position[axis], units)}
+                  onCommit={(text) => {
+                    const mm = parseLength(text, units);
+                    if (mm === null || !Number.isFinite(mm)) return false;
+                    const position: [number, number] = [...single.position];
+                    position[axis] = mm;
+                    return editor.updateFurniture(ids, { position }, "Move furniture");
+                  }}
+                />
+              )}
+            </Field>
+          ))
+        : null}
+      <Field label="Width">{sizeField(0, "furniture-width")}</Field>
+      <Field label="Depth">{sizeField(1, "furniture-depth")}</Field>
+      <Field label="Height">{sizeField(2, "furniture-height")}</Field>
+      <Field label="Off the floor">
+        {(id) => (
+          <CommitInput
+            id={id}
+            testId="furniture-elevation"
+            value={elevation === null ? "" : formatLength(elevation, units)}
+            onCommit={(text) => {
+              const mm = readLength(text, units, 0);
+              return mm !== null && editor.updateFurniture(ids, { elevation: mm }, "Raise furniture");
+            }}
+          />
+        )}
+      </Field>
+      {single ? (
+        <Field label="Rotation">
+          {(id) => (
+            <CommitInput
+              id={id}
+              testId="furniture-rotation"
+              value={formatAngle(normalizeDegrees(single.rotation))}
+              onCommit={(text) => {
+                const radians = parseAngle(text);
+                return (
+                  radians !== null && editor.updateFurniture(ids, { rotation: radians }, "Rotate furniture")
+                );
+              }}
+            />
+          )}
+        </Field>
+      ) : null}
+      <div className="inspector__actions">
+        <Button
+          icon="rotate"
+          data-testid="furniture-turn"
+          title="Turn a quarter anticlockwise (Space)"
+          onClick={() => editor.turnFurniture(ids)}
+        >
+          Turn
+        </Button>
+      </div>
+      {UNIT_HINT}
+      <p className="inspector__hint">
+        Parts follow the size: a wider sofa gets more seat, not thicker arms. Drag a piece to move it; near a
+        wall it stands against it.
+      </p>
+    </Panel>
   );
 }
 
@@ -1660,6 +1845,7 @@ function ProjectInspector() {
   const blocks = editor.blocks().length;
   const roofs = editor.roofs().length;
   const stairs = editor.stairs().length;
+  const furniture = editor.furniture().length;
   const openings = editor.openings();
   const doors = openings.filter((o) => openingType(o.typeId).category === "door").length;
   const totalLength = walls.reduce((sum, w) => sum + wallLength(w), 0);
@@ -1691,6 +1877,8 @@ function ProjectInspector() {
           <dd data-testid="roof-count">{roofs}</dd>
           <dt>Stairs</dt>
           <dd data-testid="stair-count">{stairs}</dd>
+          <dt>Furniture</dt>
+          <dd data-testid="furniture-count">{furniture}</dd>
           <dt>Blocks</dt>
           <dd>{blocks}</dd>
           <dt>Units</dt>
@@ -1722,6 +1910,9 @@ function ProjectInspector() {
             <Kbd>K</Kbd> Paint: click surfaces to finish them
           </li>
           <li>
+            <Kbd>I</Kbd> Furniture: pick a piece, click or drag it in; <Kbd>Space</Kbd> turns it
+          </li>
+          <li>
             <Kbd>B</Kbd> Block tool, then click the ground
           </li>
           <li>
@@ -1733,7 +1924,10 @@ function ProjectInspector() {
             <Kbd>S</Kbd>
             <Kbd>D</Kbd> Move the view, <Kbd>Q</Kbd> <Kbd>E</Kbd> down and up (<Kbd>Shift</Kbd> faster)
           </li>
-          <li>The button at the top of the tool rail lists every wall, door, window, roof and stair type</li>
+          <li>
+            The button at the top of the tool rail lists every wall, door, window, roof and stair type, and
+            the furniture catalog
+          </li>
           <li>
             <Kbd>←</Kbd>
             <Kbd>→</Kbd>

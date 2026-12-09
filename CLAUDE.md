@@ -10,7 +10,7 @@ A monorepo for a growing portfolio of top-tier products that share foundations. 
 2. `docs/ROADMAP.md`: what's now and next
 3. The product's `README.md` and `docs/` (PRD, ARCHITECTURE, MILESTONES, …)
 
-Current state: **house-studio M1 done (walls; doors and windows; rooms, slabs and levels; plan view and dimensions; wall types with layers; the timed demo run). M2 in progress: slice 1, roofs; slice 2, stairs and slab openings; slice 3, materials; and a tool library with WASD movement, done.** Packages `doc-model`, `engine-3d`, `geometry`, `ui` and the editor app `products/house-studio/apps/web` exist. Next is M2 slice 4 (furnishing and the asset library), then lighting. `e2e/demo.spec.ts` scripts the M1 demo end to end; keep it passing.
+Current state: **house-studio M1 done (walls; doors and windows; rooms, slabs and levels; plan view and dimensions; wall types with layers; the timed demo run). M2 in progress: slice 1, roofs; slice 2, stairs and slab openings; slice 3, materials; a tool library with WASD movement; and slice 4, furnishing, done.** Packages `doc-model`, `engine-3d`, `geometry`, `ui` and the editor app `products/house-studio/apps/web` exist. Next is M2 slice 5 (lighting), then the M2 demo run. `e2e/demo.spec.ts` scripts the M1 demo end to end; keep it passing.
 
 ## Commands
 
@@ -30,7 +30,7 @@ Windows note: pnpm's and Turborepo's task runners fail when the repo path is ver
 - `docs/IDEAS.md`: idea backlog. New product ideas from the user go here using the template.
 - `docs/decisions/NNNN-<slug>.md`: ADRs. Status `Proposed` → `Accepted` → `Superseded by NNNN`.
 
-## Stack (ADR 0001 to 0007, all Proposed)
+## Stack (ADR 0001 to 0008, all Proposed)
 
 In use: pnpm 12 workspaces with a version catalog (`pnpm-workspace.yaml`) · Turborepo · TypeScript 6.0 strict (pinned below 6.1 until typescript-eslint supports TS 7) · React 19 + Vite 8 · Three.js r187 `WebGPURenderer` (WebGL2 fallback) · Vitest 5 + Playwright · ESLint 10 + Prettier · `clipper2-ts` (Clipper2 booleans) and `earcut` (triangulation with holes), plain JavaScript inside `@keystone/geometry` (ADR 0006).
 Planned: Manifold for 3D booleans, when something needs them (roof–wall cleanup, dormers); there's no WASM yet · Web Workers for geometry and parsing · Tauri for desktop · Python only for ML services.
@@ -42,7 +42,7 @@ Shared packages export TypeScript source directly (`"exports": "./src/index.ts"`
 - **Editor core is framework-free** (`apps/web/src/editor/Editor.ts`); React reads it through `Signal`s and `useSignal`. 3D objects are never created in React components.
 - **All document edits go through transactions** (`store.transact` or `store.begin` … `commit`). Pass a `mergeKey` for rapid repeated edits.
 - **Tools** are state machines in `editor/tools.ts`; `onPointerDown` returning true claims the drag from the camera.
-- **Keys:** W/A/S/D move the view while held, Q/E down and up (`MOVE_KEYS` by `KeyboardEvent.code`, through `EditorView.fly`), so tool shortcuts keep off those letters: V select, L wall, O door, N window, M dimension, R roof, T stair, K paint, B block. The tool rail (`components/ToolRail.tsx`) opens into a library of each tool's types; a new tool with types adds them to `typeChoices` there.
+- **Keys:** W/A/S/D move the view while held, Q/E down and up (`MOVE_KEYS` by `KeyboardEvent.code`, through `EditorView.fly`), so tool shortcuts keep off those letters: V select, L wall, O door, N window, M dimension, R roof, T stair, I furniture, K paint, B block; Space turns furniture (the furniture tool's piece, or the selected pieces). The tool rail (`components/ToolRail.tsx`) opens into a library of each tool's types; a new tool with types adds them to `typeChoices` there.
 - **Geometry is derived** in `editor/sceneSync.ts` from entities; never edit meshes directly. Wall joins are derived too (`domain/walls.ts`): never store them; edits that move walls must keep attached ends with them (`planWallMove`, `planEndpointMove`).
 - **Openings live on their wall** (`domain/openings.ts`): `offset` is the centre along the host's reference line. Any edit that changes walls must also move their openings in the same transaction (the editor's `editWalls` / `fitOpeningsIn` do this); deleting walls deletes what they host. Wall meshes must stay closed (`isClosedMesh` in tests).
 - **Wall types** (`domain/wallTypes.ts`, ADR 0004) are document entities with layers, exterior first; walls point at one with `typeId`, and `flipped` puts the exterior on the left face. A wall's `thickness` always equals its type's total: change thickness or layers only through the editor's wall-type commands (`setWallsType`, `setWallsThickness`, `updateWallType`, …); the `keepWallTypes` commit hook runs before the room and dimension hooks, copies library types in and repairs mismatches. Layer bands come from `layerBands`; plan styles and 3D surfaces are per layer, never per wall.
@@ -61,10 +61,15 @@ Shared packages export TypeScript source directly (`"exports": "./src/index.ts"`
   - Stairs are elements: counted, moved with the selection and deleted.
   - Floors and ceilings with holes go through `@keystone/geometry` regions (`triangulateRegion`, `extrudeRegion`), which keep meshes closed.
 - **Materials** (`domain/materials.ts`, ADR 0007) are document entities; a starter library is copied in on first use by the `keepMaterials` commit hook, which runs last. Wall layers and finishes refer to them by id.
-  - Finishes are an optional `finishes` map: walls `left`/`right`, rooms `floor`/`ceiling`/`walls`, roofs `covering`, stairs `treads`. Unset slots show `FINISH_DEFAULTS`. Change them only through `setFinish`, and materials through `updateMaterial` / `duplicateMaterial`.
+  - Finishes are an optional `finishes` map: walls `left`/`right`, rooms `floor`/`ceiling`/`walls`, roofs `covering`, stairs `treads`, furniture `main`/`trim`. Unset slots show `FINISH_DEFAULTS` (furniture: its catalog item's defaults). Change them only through `setFinish`, and materials through `updateMaterial` / `duplicateMaterial`.
   - A wall face takes its own finish, else its room's `walls` finish, else its type's outer layer. Faces are split by room in `sceneSync` (`faceParts` from the rooms' `spans`); never store the split.
   - Every mesh needs `planarUVs` (metres) so textures stay true to scale. Textures are drawn in `editor/materialTextures.ts` from `patternLayout`; there are no image files.
   - The paint tool (**K**) paints what `paintTargetAt` returns.
+- **Furniture** (`domain/furniture.ts`, `furnitureCatalog.ts`, `furnitureModel.ts`, ADR 0008) stands on a level and names a catalog `item`; it stores `position` (footprint centre), `elevation`, `rotation` (front faces −y at 0), `size` and `finishes` (`main`, `trim`).
+  - Catalog items are code, referenced by id and never copied into the document. Item ids are permanent; an unknown id shows as a plain box. A new item needs a builder whose parts stay inside its size, a plan symbol and tests (`furniture.test.ts` checks every item).
+  - Its mesh and plan symbol are derived from the item's parts for its size; scene sync shares meshes by item and size, so never mutate a furniture geometry.
+  - Placing and single-piece drags go through `editor.snapFurniture` (`placeFurniture`): against wall faces, into corners, else the grid. Change pieces through `addFurniture`, `updateFurniture`, `resizeFurniture`, `turnFurniture` and `setFurnitureItem`.
+  - Furniture are elements: counted, moved with the selection, nudged and deleted. They don't follow walls that move.
 - **Dimensions** (`domain/dimensions.ts`) attach their ends to wall corners, faces, ends and opening jambs. The `keepDimensions` commit hook moves attached ends and deletes dimensions whose wall or opening is gone, in the same transaction; never patch them by hand. Dimensions are annotations: selectable and deletable, but not elements (not counted, not moved with a selection).
 - Add a `data-testid` for anything e2e tests must read. E2E tests can find a model point on screen with `window.houseStudioTest.toScreen(x, y, z)` or `toPlan(x, y)`, and read the materials the selected objects' meshes show with `selectedMeshMaterials()` (all read-only).
 

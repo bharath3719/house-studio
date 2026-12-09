@@ -13,6 +13,9 @@ import {
   type Vec2,
 } from "@keystone/geometry";
 import { offsetThrough } from "../domain/dimensions";
+import { footprintAt, quarterTurn, type FurniturePlacement } from "../domain/furniture";
+import { furnitureItem, type FurnitureCategory } from "../domain/furnitureCatalog";
+import { furnitureMesh } from "../domain/furnitureModel";
 import {
   BoxGeometry,
   BufferAttribute,
@@ -36,6 +39,7 @@ import {
   createWall,
   isDimension,
   isElement,
+  isFurniture,
   isOpening,
   isRoof,
   isRoom,
@@ -44,6 +48,7 @@ import {
   nextName,
   type DimensionAnchor,
   type DimensionEntity,
+  type FurnitureEntity,
   type HouseEntity,
   type OpeningEntity,
   type StairShape,
@@ -78,7 +83,7 @@ import type { DimOverlay } from "./overlay";
 import type { SnapResult } from "./snapping";
 
 export type ToolId =
-  "select" | "wall" | "block" | "door" | "window" | "dimension" | "roof" | "stair" | "paint";
+  "select" | "wall" | "block" | "door" | "window" | "dimension" | "roof" | "stair" | "paint" | "furniture";
 
 export interface ToolPointer {
   clientX: number;
@@ -112,6 +117,14 @@ export interface RoofToolSettings {
   pitch: number;
   overhang: number;
   thickness: number;
+}
+
+/** The catalog item the furniture tool places, and its turn when placed away from walls (radians). */
+export interface FurnitureToolSettings {
+  item: string;
+  rotation: number;
+  /** The catalog category shown, or null for all. */
+  category: FurnitureCategory | null;
 }
 
 /** Shape and sizes for newly added stairs. Risers follow from the level's height. */
@@ -210,6 +223,7 @@ interface MoveDrag {
   elevation: number;
   blocks: Map<string, Vec3>;
   stairs: Map<string, Vec2>;
+  furniture: Map<string, Vec2>;
   walls: ((delta: Vec2) => Map<string, WallLine>) | null;
   follow: OpeningFollow;
   touched: Set<string>;
@@ -244,6 +258,17 @@ interface DimensionDrag {
   tx: Transaction<HouseEntity> | null;
 }
 
+/** Dragging one piece of furniture: it snaps against walls and into corners as it goes. */
+interface FurnitureDrag {
+  kind: "furniture";
+  startX: number;
+  startY: number;
+  piece: FurnitureEntity;
+  /** Where the press landed on the level's floor plane. */
+  start: Vec2;
+  tx: Transaction<HouseEntity> | null;
+}
+
 /** Sliding a door or window along its wall. */
 interface OpeningDrag {
   kind: "opening";
@@ -263,7 +288,7 @@ export class SelectTool implements Tool {
   readonly cursor = "default";
   readonly hint =
     "Click to select (click a floor for its room, a roof for the roof) · Drag to move (Shift: 100 mm steps, Alt: free) · Drag a door or window along its wall · Drag a wall's end handle to reshape · Drag a dimension to move its line · Drag empty space to orbit (pan in the plan) · Right-drag to pan";
-  private drag: MoveDrag | EndpointDrag | OpeningDrag | DimensionDrag | null = null;
+  private drag: MoveDrag | EndpointDrag | OpeningDrag | DimensionDrag | FurnitureDrag | null = null;
 
   constructor(private readonly editor: Editor) {}
 
@@ -343,6 +368,21 @@ export class SelectTool implements Tool {
       };
       return true;
     }
+    if (isFurniture(entity) && alone) {
+      // One piece on its own snaps against walls as it moves.
+      this.editor.select([hit.id]);
+      const start = this.editor.groundAt(p.clientX, p.clientY, this.editor.elevation);
+      if (!start) return true;
+      this.drag = {
+        kind: "furniture",
+        startX: p.clientX,
+        startY: p.clientY,
+        piece: entity,
+        start: [start[0], start[1]],
+        tx: null,
+      };
+      return true;
+    }
     if (!this.editor.isSelected(hit.id)) this.editor.select([hit.id]);
 
     const elevation = hit.point[2];
@@ -352,6 +392,8 @@ export class SelectTool implements Tool {
     for (const block of this.editor.selectedBlocks()) blocks.set(block.id, block.position);
     const stairs = new Map<string, Vec2>();
     for (const stair of this.editor.selectedStairs()) stairs.set(stair.id, stair.start);
+    const furniture = new Map<string, Vec2>();
+    for (const piece of this.editor.selectedFurniture()) furniture.set(piece.id, piece.position);
     const wallIds = new Set(this.editor.selectedWalls().map((w) => w.id));
     this.drag = {
       kind: "move",
@@ -361,6 +403,7 @@ export class SelectTool implements Tool {
       elevation,
       blocks,
       stairs,
+      furniture,
       walls: wallIds.size ? planWallMove(store.ofKind("Wall"), wallIds) : null,
       follow: new OpeningFollow(this.editor.planOpenings(), store.ofKind("Opening")),
       touched: new Set(),
@@ -381,8 +424,22 @@ export class SelectTool implements Tool {
             ? drag.label
             : drag.kind === "dimension"
               ? "Move dimension"
-              : this.moveLabel(drag),
+              : drag.kind === "furniture"
+                ? `Move ${drag.piece.name}`
+                : this.moveLabel(drag),
       );
+    }
+    if (drag.kind === "furniture") {
+      const ground = this.editor.groundAt(p.clientX, p.clientY, this.editor.elevation);
+      if (!ground) return;
+      const { piece } = drag;
+      const want: Vec2 = [
+        piece.position[0] + ground[0] - drag.start[0],
+        piece.position[1] + ground[1] - drag.start[1],
+      ];
+      const placed = this.editor.snapFurniture(want, piece.size, piece.rotation, p.alt, p);
+      drag.tx.update(piece.id, { position: placed.position, rotation: placed.rotation });
+      return;
     }
     if (drag.kind === "dimension") {
       const ground = this.editor.groundAt(p.clientX, p.clientY, this.editor.elevation);
@@ -420,6 +477,7 @@ export class SelectTool implements Tool {
     const dy = snap(now[1] - drag.start[1], step);
     for (const [id, [x, y, z]] of drag.blocks) drag.tx.update(id, { position: [x + dx, y + dy, z] });
     for (const [id, [x, y]] of drag.stairs) drag.tx.update(id, { start: [x + dx, y + dy] });
+    for (const [id, [x, y]] of drag.furniture) drag.tx.update(id, { position: [x + dx, y + dy] });
     if (drag.walls) {
       const lines = drag.walls([dx, dy]);
       for (const [id, line] of lines) {
@@ -489,9 +547,15 @@ export class SelectTool implements Tool {
 
   private moveLabel(drag: MoveDrag): string {
     const walls = this.editor.selectedWalls().length;
-    const n = drag.blocks.size + drag.stairs.size + walls;
+    const n = drag.blocks.size + drag.stairs.size + drag.furniture.size + walls;
     if (n > 1) return `Move ${n} objects`;
-    return walls ? "Move wall" : drag.stairs.size ? "Move stair" : "Move block";
+    return walls
+      ? "Move wall"
+      : drag.stairs.size
+        ? "Move stair"
+        : drag.furniture.size
+          ? "Move furniture"
+          : "Move block";
   }
 }
 
@@ -504,7 +568,7 @@ export class PaintTool implements Tool {
   readonly id = "paint";
   readonly cursor = "crosshair";
   readonly hint =
-    "Click a wall face, floor, roof or stair to paint it · Shift-click a wall: every wall in that room · Alt-click: pick up a material · Drag to orbit · Esc to finish";
+    "Click a wall face, floor, roof, stair or piece of furniture to paint it · Shift-click a wall: every wall in that room · Alt-click: pick up a material · Drag to orbit · Esc to finish";
 
   constructor(private readonly editor: Editor) {}
 
@@ -602,6 +666,123 @@ export class BlockTool implements Tool {
     const block = createBlock({ name: nextName("Block", names), position, level: this.editor.level.id });
     this.editor.transact("Add block", (tx) => tx.put(block));
     this.editor.select([block.id]);
+  }
+}
+
+/** How close (px) a piece's back comes to a wall face before it snaps against it. */
+export const FURNITURE_SNAP_PX = 28;
+
+/**
+ * Places furniture from the catalog. A ghost of the chosen piece follows the pointer; near a wall face it
+ * turns its back to the wall and stands against it (into the corner near a second wall), elsewhere it keeps
+ * its turn. A click places it; Space turns it a quarter; Alt places it freely. Pieces dragged from the
+ * catalog onto a view arrive here too, as a hover and then a click.
+ */
+export class FurnitureTool implements Tool {
+  readonly id = "furniture";
+  readonly cursor = "crosshair";
+  readonly hint =
+    "Click to place · Near a wall it stands against it, into the corner near two · Space: turn · Alt: free · Drag to orbit · Esc to finish";
+  private ghost: Group | null = null;
+  private ghostItem = "";
+  private last: ToolPointer | null = null;
+
+  constructor(private readonly editor: Editor) {}
+
+  activate(): void {
+    this.buildGhost();
+  }
+
+  deactivate(): void {
+    this.clearGhost();
+    this.last = null;
+    this.editor.overlay.set(null);
+  }
+
+  /** The chosen item or turn changed: rebuild the ghost and show it where the pointer was. */
+  refresh(): void {
+    this.buildGhost();
+    this.onHover(this.last);
+  }
+
+  private buildGhost(): void {
+    const { item } = this.editor.furnitureSettings.get();
+    if (this.ghost && this.ghostItem === item) return;
+    this.clearGhost();
+    const catalog = furnitureItem(item);
+    const mesh = furnitureMesh(catalog.parts(catalog.size));
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(mesh.positions, 3));
+    const ghost = new Group();
+    const body = new Mesh(
+      geometry,
+      new MeshBasicMaterial({ color: "#2f6fed", transparent: true, opacity: 0.22, depthWrite: false }),
+    );
+    body.add(new LineSegments(new EdgesGeometry(geometry, 25), new LineBasicMaterial({ color: "#2f6fed" })));
+    ghost.add(body);
+    ghost.visible = false;
+    this.ghost = ghost;
+    this.ghostItem = item;
+    this.editor.viewport.setOverlay(ghost);
+  }
+
+  private clearGhost(): void {
+    if (!this.ghost) return;
+    this.editor.viewport.setOverlay(null);
+    this.ghost.traverse((o) => {
+      const node = o as Mesh;
+      node.geometry?.dispose();
+      (node.material as MeshBasicMaterial | undefined)?.dispose();
+    });
+    this.ghost = null;
+    this.ghostItem = "";
+  }
+
+  /** Where the chosen piece would go for a pointer, or null off the floor plane. */
+  private placementAt(p: ToolPointer): FurniturePlacement | null {
+    const { item, rotation } = this.editor.furnitureSettings.get();
+    return this.editor.furniturePlacementAt(p, furnitureItem(item).size, rotation);
+  }
+
+  onHover(p: ToolPointer | null): void {
+    this.last = p;
+    if (!this.ghost) return;
+    const placed = p ? this.placementAt(p) : null;
+    this.ghost.visible = placed !== null;
+    const catalog = furnitureItem(this.editor.furnitureSettings.get().item);
+    if (placed) {
+      this.ghost.position.set(
+        placed.position[0],
+        placed.position[1],
+        this.editor.elevation + catalog.elevation,
+      );
+      this.ghost.rotation.set(0, 0, placed.rotation);
+    }
+    this.editor.viewport.requestRender();
+    this.editor.overlay.set(
+      placed
+        ? {
+            marker: null,
+            guides: [],
+            segment: null,
+            shapes: [{ points: footprintAt(placed.position, placed.rotation, catalog.size) }],
+          }
+        : null,
+    );
+  }
+
+  onClick(p: ToolPointer): void {
+    const placed = this.placementAt(p);
+    if (!placed) return;
+    this.editor.addFurniture(this.editor.furnitureSettings.get().item, placed.position, placed.rotation);
+    this.onHover(p);
+  }
+
+  onKeyDown(e: KeyboardEvent): boolean {
+    if (e.key !== " ") return false;
+    const { rotation } = this.editor.furnitureSettings.get();
+    this.editor.setFurnitureSettings({ rotation: quarterTurn(rotation) });
+    return true;
   }
 }
 

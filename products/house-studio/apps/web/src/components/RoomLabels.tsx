@@ -7,7 +7,7 @@ import { formatArea } from "../units";
  * Each room's name and area on the active level, at its most open point, in one view. Screen-space
  * like the drawing overlay, re-projected on every camera change. Clicking a label selects its room
  * (Shift adds it), handy since walls often hide a room's floor from the 3D camera; double-clicking
- * it puts the cursor in the room's name.
+ * it puts the cursor in the room's name. While furniture is being placed they let clicks through.
  */
 export function RoomLabels({ view }: { view: EditorView }) {
   const editor = useEditor();
@@ -17,8 +17,11 @@ export function RoomLabels({ view }: { view: EditorView }) {
   if (!rooms.length) return null;
   const rect = view.host.getBoundingClientRect();
   const z = editor.elevation;
+  // Labels sit at each room's most open point, just where a table or a rug goes: while furniture is
+  // being placed, clicks go through them to the view.
+  const inert = state.tool === "furniture";
   return (
-    <div className="room-labels">
+    <div className={`room-labels${inert ? " room-labels--inert" : ""}`}>
       {rooms.map((room, i) => {
         const s = view.toScreen([room.label[0], room.label[1], z]);
         const x = s.x - rect.left;

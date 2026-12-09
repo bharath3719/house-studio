@@ -1,0 +1,35 @@
+# 0008: Furniture is a document entity placed from a parametric catalog in code
+
+- **Status:** Proposed
+- **Date:** 2026-12-09
+
+## Context
+
+house-studio M2 slice 4 adds furnishing: an asset library with search, drag and drop, wall and floor snapping, and instancing (MILESTONES M2, PRD P0 "Furniture/fixture library (glTF), drag and drop with snapping"). The M2 demo is a fully furnished, textured house. Furniture ends up in saved files in large numbers (the PRD's performance budget is about 500 pieces in a 3-storey house), so how a piece is stored and what it refers to is expensive to change.
+
+PRD Q5 recommends our own starter set first, then licensed packs and user uploads. There are no 3D model files in the repo, no asset pipeline or hosting, and ADR 0002 keeps the app a static web app; ADR 0007 drew textures in the browser for the same reasons. Importing users' own glTF, OBJ, FBX and STL files is M3 work. The primary users (PRD Q1) are homeowners and interior designers: they want a sofa that fits the wall, in their fabric, quickly; they don't model furniture.
+
+## Decision
+
+- **`Furniture` is a document entity** (schema v10): a name, the `level` it stands on, a catalog `item` id, a `position` (the centre of its footprint in plan, mm), an `elevation` above the level's floor (0 for floor pieces; a wall cabinet hangs at 1450 mm), a `rotation` about the vertical (radians counter-clockwise; at 0 its front faces −y), a `size` (width, depth, height, mm), and optional `finishes`. Furniture are elements: counted, selected, moved, nudged and deleted like blocks and stairs, and hidden with their level.
+- **The catalog is parametric code, not model files** (`domain/furnitureCatalog.ts`): 34 pieces across living, dining, bedroom, kitchen, bathroom, office and decor. Each item has an id, a name, a category, search keywords, a default size and a minimum, whether it stands on the floor or hangs on a wall (with a default height), two finish slots with item-specific labels and default materials, and a builder that turns a size into parts: boxes, rounded boxes and elliptic frusta (legs, cushions, bowls, basins, shades) in the piece's own frame. Resizing rebuilds the parts, so a wider sofa gets a wider seat, not stretched arms.
+- **Catalog items are referenced, not copied in.** Unlike wall types and materials (ADR 0004, 0007), a piece's geometry is code, and copying it in would mean storing meshes. What the user sets (size, height, finishes, name) lives on the piece and never changes; a later catalog version can refine details such as leg shapes. Item ids are permanent; an id the app doesn't know shows as a plain box of the piece's size.
+- **Two finish slots per piece:** `main` and `trim`, with labels from the item ("Upholstery" and "Legs", "Top" and "Legs", "Fronts" and "Handles", "Ceramic" and "Taps") and defaults from the item. They use the materials and picker from ADR 0007; a `fabric` category (linens, wools, velvet and leather) joins the material library, with white ceramic, black metal, stainless steel and chrome, and solid oak, ash and walnut (staves with grain and no joints, since floorboards look wrong on a table top). The paint tool paints whichever slot is clicked.
+- **Geometry is derived and shared:** `domain/furnitureModel.ts` builds each piece as a surface mesh in runs by surface (main, trim, and the few parts with a fixed material of their own: taps, a hob, a screen, a plant's leaves), smooth-shaded where curved, with planar UVs in metres. Meshes are cached by item and size, so every chair of one size shares one buffer, and each piece draws in a few calls, one per surface. GPU instancing (`InstancedMesh`) is deferred: one object per piece keeps picking, highlights and level hiding as they are; it's added when a measured furnished house misses the frame budget.
+- **Placement:** a furniture tool (**I**) with a catalog panel: a search field, categories, and cards drawn from each item's plan symbol. Click a card and then the plan or 3D view to place it, or drag a card onto the view. A ghost follows the pointer. Near a wall face, the piece turns its back to the face and stands against it; near a corner it also slides into the corner. Elsewhere it keeps its rotation and snaps to whole drawing steps; Alt places it freely. Space turns it a quarter. Dragging a placed piece with the select tool snaps the same way, and Space turns the selected pieces.
+- **Plan symbols are derived from the same parts:** the outlines of the parts seen from above, in thin lines over the floor; wall-hung pieces above the plan's cut height are dashed. The footprint is the pick region.
+- **Imported models come later as `Asset` entities** (M3): a name, a content hash, the bounding box and unit scale, with the file's bytes kept beside the document, not in it (the autosave storage under `assets/<hash>`, and `.hsproj` zip entries under `assets/`). A piece refers to one with `item: "asset:<id>"`. Nothing of this is built now; the `item` field leaves room for it.
+
+## Alternatives considered
+
+- **glTF files for the starter set:** the most realistic look, but there are none to ship. Downloading CC0 packs needs licence review, hosting and loading states, and fixed meshes stretch when resized. Parametric pieces resize cleanly, recolour through finishes, cost nothing to download, and an imported model can stand beside them later through `Asset`.
+- **Blocks with a furniture label:** no new entity, but no shape, finishes or snapping behaviour, and nothing to grow into the catalog.
+- **Copying catalog items into the document, like wall types:** documents would never change with the code, but a piece is a builder, not data; storing its triangles would make files large and editing a piece's size impossible. Storing the user's choices on the piece gives the same guarantee for everything the user decided.
+- **One finish per piece, or a finish per part:** one is too little (a sofa's fabric and its legs), a finish per part is too much for a homeowner and depends on how the code splits the parts. Two slots with names that match the piece cover real choices.
+- **`InstancedMesh` now:** fewer draw calls, but picking, selection outlines and level hiding all assume one object per entity, and per-instance visibility needs rebuilding the batch. Shared buffers cost little and keep every piece at a few draw calls, which a house's hundred-odd pieces fit in easily.
+
+## Consequences
+
+- Easier: a furnished house is a few clicks: search, click or drag, and pieces line up against walls. Pieces resize, take any material, show in the plan, and add nothing to download. Imported models can join later without changing how furniture is stored.
+- Harder: every catalog item is code with tests (parts inside its size, a plan symbol, closed outlines). The catalog changing can change details of saved pieces (by design). Snapping must know each level's wall faces.
+- Watch: draw calls in a fully furnished 3-storey house (move to `InstancedMesh` if over budget); the catalog's breadth, which users will judge first; how pieces against a wall should follow when the wall moves (they stay put for now).

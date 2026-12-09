@@ -10,6 +10,7 @@
   --plan-thin: #6b7280;
   --plan-room: #f1ece3;
   --plan-block: #e4e1da;
+  --plan-furniture: #f6f4f0;
   --plan-under: rgba(27, 33, 48, 0.28);
   --plan-glass: #5b8fb8;
   --plan-hidden: rgba(255, 255, 255, 0.75);
@@ -39,6 +40,7 @@
     --plan-thin: #8a93a3;
     --plan-room: #23272f;
     --plan-block: #2d323b;
+    --plan-furniture: #262a31;
     --plan-under: rgba(230, 233, 239, 0.25);
     --plan-glass: #7fb0d6;
     --plan-hidden: rgba(25, 28, 34, 0.8);
@@ -68,6 +70,7 @@
   --plan-thin: #8a93a3;
   --plan-room: #23272f;
   --plan-block: #2d323b;
+  --plan-furniture: #262a31;
   --plan-under: rgba(230, 233, 239, 0.25);
   --plan-glass: #7fb0d6;
   --plan-hidden: rgba(25, 28, 34, 0.8);
@@ -292,7 +295,8 @@
   cursor: pointer;
 }
 
-.room-label:disabled {
+.room-label:disabled,
+.room-labels--inert .room-label {
   pointer-events: none;
 }
 
@@ -571,6 +575,26 @@
   fill: var(--plan-block);
   stroke: var(--plan-line);
   stroke-width: 1;
+}
+
+/* Furniture: each part's outline over a light fill; lines inside it; wall-hung pieces above the cut dashed. */
+.plan__furniture {
+  fill: var(--plan-furniture);
+  stroke: var(--plan-thin);
+  stroke-width: 0.9;
+}
+
+.plan__furnitureLine {
+  fill: none;
+  stroke: var(--plan-thin);
+  stroke-width: 0.9;
+}
+
+.plan__furnitureHigh {
+  fill: none;
+  stroke: var(--plan-thin);
+  stroke-width: 0.9;
+  stroke-dasharray: 4 3;
 }
 
 /* An opening in the floor for a stair coming up from below: the floor stops at its edge. */
@@ -1192,6 +1216,105 @@ div.inspector__warning {
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-sm);
+}
+
+/* ── Furniture catalog ─────────────────────────────── */
+
+.furniture-catalog {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.furniture-catalog input[type="search"] {
+  width: 100%;
+}
+
+.furniture-catalog__categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.furniture-catalog__category {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.furniture-catalog__category:hover {
+  background: var(--bg-hover);
+}
+
+.furniture-catalog__category[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.furniture-catalog__category:focus-visible,
+.furniture-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.furniture-catalog__items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.furniture-card {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 4px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font: inherit;
+  cursor: grab;
+}
+
+.furniture-card:hover {
+  background: var(--bg-hover);
+}
+
+.furniture-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.furniture-card__name {
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  text-align: center;
+}
+
+.furniture-card__size {
+  font-size: 10px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.furniture-thumb {
+  display: block;
+}
+
+.furniture-thumb path {
+  fill: var(--plan-furniture);
+  stroke: var(--text-muted);
+  stroke-width: 1;
+  stroke-linejoin: round;
 }
 
 /* ── Tool library (the expanded tool rail) ─────────── */

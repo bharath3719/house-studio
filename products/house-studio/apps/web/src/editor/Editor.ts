@@ -42,6 +42,16 @@ import {
 } from "../domain/openings";
 import { prepareDocument } from "../domain/document";
 import {
+  furnitureFootprint,
+  furnitureStrokes,
+  placeFurniture,
+  quarterTurn,
+  wallFaces,
+  type FurniturePlacement,
+  type WallFace,
+} from "../domain/furniture";
+import { furnitureItem } from "../domain/furnitureCatalog";
+import {
   anchorContext,
   dimensionGeometry,
   followDimensions,
@@ -95,6 +105,7 @@ import {
   turnedStair,
 } from "../domain/stairs";
 import {
+  createFurniture,
   createLevel,
   createProject,
   createRoof,
@@ -106,6 +117,7 @@ import {
   isDeletable,
   isDimension,
   isElement,
+  isFurniture,
   isLevel,
   isOpening,
   isProject,
@@ -117,6 +129,7 @@ import {
   isWallType,
   MAX_STAIR_RISERS,
   MIN_CEILING_HEIGHT,
+  MIN_FURNITURE_SIZE,
   MAX_ROOF_PITCH,
   MIN_OPENING_SIZE,
   MIN_ROOF_PITCH,
@@ -135,6 +148,7 @@ import {
   type BlockEntity,
   type DimensionEntity,
   type ElementEntity,
+  type FurnitureEntity,
   type HouseEntity,
   type LevelEntity,
   type MaterialEntity,
@@ -145,6 +159,7 @@ import {
   type RoomEntity,
   type StairEntity,
   type StairShape,
+  type Vec3,
   type WallEntity,
   type WallSide,
   type WallTypeEntity,
@@ -182,12 +197,15 @@ import { snapPoint, type SnapResult } from "./snapping";
 import {
   BlockTool,
   DimensionTool,
+  FURNITURE_SNAP_PX,
+  FurnitureTool,
   OpeningTool,
   PaintTool,
   RoofTool,
   SelectTool,
   StairTool,
   WallTool,
+  type FurnitureToolSettings,
   type OpeningToolSettings,
   type RoofToolSettings,
   type StairToolSettings,
@@ -267,6 +285,9 @@ const MOVE_KEYS: Record<string, readonly [number, number, number]> = {
   KeyQ: [0, 0, -1],
 };
 
+/** The drag data type catalog cards carry; its value is the item id. */
+export const FURNITURE_DRAG_TYPE = "application/x-house-studio-furniture";
+
 const toPointer = (e: PointerEvent): ToolPointer => ({
   clientX: e.clientX,
   clientY: e.clientY,
@@ -306,6 +327,7 @@ function elementNoun(elements: readonly (ElementEntity | DimensionEntity)[]): st
   if (elements.every(isBlock)) return "block";
   if (elements.every(isRoof)) return "roof";
   if (elements.every(isStair)) return "stair";
+  if (elements.every(isFurniture)) return "furniture";
   if (elements.every(isOpening)) return openingNoun(elements as OpeningEntity[]);
   return "object";
 }
@@ -345,6 +367,12 @@ export class Editor {
   readonly roofSettings = new Signal<RoofToolSettings>({ shape: "gable", ...ROOF_DEFAULTS });
   /** Shape and sizes for new stairs. */
   readonly stairSettings = new Signal<StairToolSettings>({ ...STAIR_DEFAULTS });
+  /** The catalog item the furniture tool places, and its turn away from walls. */
+  readonly furnitureSettings = new Signal<FurnitureToolSettings>({
+    item: "sofa-3",
+    rotation: 0,
+    category: null,
+  });
   /** The material the paint tool puts on what's clicked. */
   readonly paintMaterial = new Signal<string>("paint-sage");
   /** What a click with the paint tool would paint right now, described for the inspector. */
@@ -362,6 +390,7 @@ export class Editor {
     roof: RoofTool;
     stair: StairTool;
     paint: PaintTool;
+    furniture: FurnitureTool;
   };
   private tool: Tool;
   /** The view the pointer is in (or was last in): where tools take their input from. */
@@ -418,6 +447,7 @@ export class Editor {
       roofs: () => this.roofs(),
       stairs: () => this.stairs(),
       blocks: () => this.blocks(),
+      furniture: () => this.furniture(),
     });
     this.tools = {
       select: new SelectTool(this),
@@ -429,6 +459,7 @@ export class Editor {
       roof: new RoofTool(this),
       stair: new StairTool(this),
       paint: new PaintTool(this),
+      furniture: new FurnitureTool(this),
     };
     this.tool = this.tools.select;
     this.state = new Signal(this.buildState());
@@ -475,6 +506,10 @@ export class Editor {
 
   blocks(): BlockEntity[] {
     return this.store.ofKind("Block");
+  }
+
+  furniture(): FurnitureEntity[] {
+    return this.store.ofKind("Furniture");
   }
 
   walls(): WallEntity[] {
@@ -573,7 +608,7 @@ export class Editor {
       const left = entity.flipped ? exterior : interior;
       return { material: side === "right" ? right : left, source: "type" };
     }
-    const shown = shownFinish(entity as RoomEntity | RoofEntity | StairEntity, target.slot);
+    const shown = shownFinish(entity as RoomEntity | RoofEntity | StairEntity | FurnitureEntity, target.slot);
     return shown ? { material: shown, source: "default" } : null;
   }
 
@@ -637,6 +672,7 @@ export class Editor {
       isRoom(entity) ||
       isRoof(entity) ||
       isStair(entity) ||
+      isFurniture(entity) ||
       isDimension(entity)
     )
       return entity.level;
@@ -882,6 +918,10 @@ export class Editor {
     return this.selection.map((id) => this.store.get(id)).filter(isStair);
   }
 
+  selectedFurniture(): FurnitureEntity[] {
+    return this.selection.map((id) => this.store.get(id)).filter(isFurniture);
+  }
+
   selectedDimensions(): DimensionEntity[] {
     return this.selection.map((id) => this.store.get(id)).filter(isDimension);
   }
@@ -922,8 +962,9 @@ export class Editor {
     if (this.tool.id === id) return;
     this.tool.deactivate?.();
     this.tool = this.tools[id];
-    // Placing openings, or painting, shows the tool's settings, not whatever was selected.
-    if (id === "door" || id === "window" || id === "paint") this.setSelection([], false);
+    // Placing openings or furniture, or painting, shows the tool's settings, not whatever was selected.
+    if (id === "door" || id === "window" || id === "paint" || id === "furniture")
+      this.setSelection([], false);
     // Roofs being added should be seen.
     if (id === "roof" && !this.showRoofs) this.toggleRoofs();
     this.tool.activate?.();
@@ -980,6 +1021,18 @@ export class Editor {
   setRoofSettings(patch: Partial<RoofToolSettings>): void {
     this.roofSettings.set({ ...this.roofSettings.get(), ...patch });
     this.tools.roof.refresh();
+  }
+
+  /** Chooses the piece the furniture tool places, or its turn. */
+  setFurnitureSettings(patch: Partial<FurnitureToolSettings>): void {
+    this.furnitureSettings.set({ ...this.furnitureSettings.get(), ...patch });
+    this.tools.furniture.refresh();
+  }
+
+  /** Chooses a catalog item and starts the furniture tool with it. */
+  startFurniture(item: string): void {
+    this.setFurnitureSettings({ item });
+    this.setTool("furniture");
   }
 
   /** Changes the shape and sizes for new stairs. */
@@ -1050,6 +1103,14 @@ export class Editor {
     const b = add(a, scale(frame.u, 1000));
     const sa = this.view.toScreen([a[0], a[1], z]);
     const sb = this.view.toScreen([b[0], b[1], z]);
+    const px = Math.hypot(sb.x - sa.x, sb.y - sa.y);
+    return px > 1e-6 ? 1000 / px : Infinity;
+  }
+
+  /** Millimetres per screen pixel at a point on the plane at height `z`, in the active view. */
+  mmPerPixelAt(point: Vec2, z: number): number {
+    const sa = this.view.toScreen([point[0], point[1], z]);
+    const sb = this.view.toScreen([point[0] + 1000, point[1], z]);
     const px = Math.hypot(sb.x - sa.x, sb.y - sa.y);
     return px > 1e-6 ? 1000 / px : Infinity;
   }
@@ -1566,6 +1627,12 @@ export class Editor {
     if (isRoom(entity)) return single("floor", `${entity.name} floor`);
     if (isRoof(entity)) return single("covering", `${entity.name} covering`);
     if (isStair(entity)) return single("treads", `${entity.name} treads`);
+    if (isFurniture(entity)) {
+      const slots = furnitureItem(entity.item).slots;
+      const slot: FinishSlot = hit.part === "trim" && slots.trim ? "trim" : "main";
+      const spec = slot === "trim" ? slots.trim! : slots.main;
+      return single(slot, `${entity.name}, ${spec.label.toLowerCase()}`);
+    }
     if (!isWall(entity)) return null;
     const frame = wallFrame(entity);
     const [along, across] = toLocal(frame, [hit.point[0], hit.point[1]]);
@@ -1593,6 +1660,170 @@ export class Editor {
   /** Sets the paint tool's material. */
   setPaintMaterial(id: string): void {
     this.paintMaterial.set(id);
+  }
+
+  // ── Furniture ─────────────────────────────────────────────────
+
+  /** The faces of the walls on a level (the active one by default), for standing furniture against. */
+  furnitureFaces(levelId = this.level.id): WallFace[] {
+    const ids = new Set(this.levelWalls(levelId).map((w) => w.id));
+    return wallFaces([...this.sync.outlines].filter(([id]) => ids.has(id)));
+  }
+
+  /**
+   * Where a piece `size` wide and deep goes with its centre wanted at `point` on the active level: against
+   * a wall face or into a corner when one is within reach, else on the grid with `rotation`; exactly there
+   * with `free`. Reach is a screen distance, measured where the pointer `p` is.
+   */
+  snapFurniture(
+    point: Vec2,
+    size: Vec3,
+    rotation: number,
+    free: boolean,
+    p?: ToolPointer,
+  ): FurniturePlacement {
+    const ground = p ? this.groundAt(p.clientX, p.clientY, this.elevation) : null;
+    const at: Vec2 = ground ? [ground[0], ground[1]] : point;
+    const reach = Math.min(600, Math.max(80, FURNITURE_SNAP_PX * this.mmPerPixelAt(at, this.elevation)));
+    return placeFurniture(point, size, rotation, this.furnitureFaces(), {
+      reach,
+      step: drawStep(this.units),
+      free,
+    });
+  }
+
+  /** Where a piece would go for a pointer on the active level, or null off the floor plane. */
+  furniturePlacementAt(p: ToolPointer, size: Vec3, rotation: number): FurniturePlacement | null {
+    const ground = this.groundAt(p.clientX, p.clientY, this.elevation);
+    if (!ground) return null;
+    return this.snapFurniture([ground[0], ground[1]], size, rotation, p.alt, p);
+  }
+
+  /** Adds a piece of a catalog item at its default size, as one undo step. */
+  addFurniture(item: string, position: Vec2, rotation: number): FurnitureEntity {
+    const catalog = furnitureItem(item);
+    const piece = createFurniture({
+      item,
+      name: nextName(
+        catalog.name,
+        this.furniture().map((f) => f.name),
+      ),
+      level: this.level.id,
+      position,
+      rotation,
+      size: catalog.size,
+      elevation: catalog.elevation,
+    });
+    this.transact(`Add ${catalog.name.toLowerCase()}`, (tx) => tx.put(piece));
+    return piece;
+  }
+
+  /**
+   * Renames, resizes, raises, turns or moves pieces of furniture, as one undo step (merged with others of
+   * the same `mergeKey`). Returns false for sizes below the minimum or a negative height off the floor.
+   */
+  updateFurniture(
+    ids: readonly string[],
+    patch: Partial<Pick<FurnitureEntity, "name" | "size" | "elevation" | "rotation" | "position">>,
+    label: string,
+    mergeKey?: string,
+  ): boolean {
+    const pieces = ids.map((id) => this.store.get(id)).filter(isFurniture);
+    if (!pieces.length) return false;
+    if (patch.size && !patch.size.every((v) => v >= MIN_FURNITURE_SIZE)) return false;
+    if (patch.elevation !== undefined && !(patch.elevation >= 0)) return false;
+    if (patch.name !== undefined && !patch.name.trim()) return false;
+    this.transact(
+      label,
+      (tx) => pieces.forEach((f) => tx.update(f.id, patch)),
+      mergeKey ? { mergeKey } : undefined,
+    );
+    return true;
+  }
+
+  /** Changes width, depth or height of pieces, each keeping its other sizes. */
+  resizeFurniture(ids: readonly string[], axis: 0 | 1 | 2, value: number): boolean {
+    if (!(value >= MIN_FURNITURE_SIZE)) return false;
+    const pieces = ids.map((id) => this.store.get(id)).filter(isFurniture);
+    if (!pieces.length) return false;
+    const name = ["width", "depth", "height"][axis];
+    this.transact(`Change furniture ${name}`, (tx) =>
+      pieces.forEach((f) => {
+        const size = [...f.size] as [number, number, number];
+        size[axis] = value;
+        tx.update(f.id, { size });
+      }),
+    );
+    return true;
+  }
+
+  /** Turns pieces a quarter counter-clockwise about their centres. Rapid turns merge into one undo step. */
+  turnFurniture(ids: readonly string[]): boolean {
+    const pieces = ids.map((id) => this.store.get(id)).filter(isFurniture);
+    if (!pieces.length) return false;
+    this.transact(
+      pieces.length > 1 ? "Turn furniture" : `Turn ${pieces[0]!.name}`,
+      (tx) => pieces.forEach((f) => tx.update(f.id, { rotation: quarterTurn(f.rotation) })),
+      { mergeKey: `turn:${ids.join(",")}` },
+    );
+    return true;
+  }
+
+  /**
+   * Swaps pieces for another catalog item, keeping where they stand and which way they face: they take
+   * its default size, height and name, and drop finishes for slots it doesn't have.
+   */
+  setFurnitureItem(ids: readonly string[], item: string): boolean {
+    const pieces = ids.map((id) => this.store.get(id)).filter(isFurniture);
+    const catalog = furnitureItem(item);
+    if (!pieces.length || catalog.id !== item) return false;
+    const names = this.furniture().map((f) => f.name);
+    this.transact(`Change to ${catalog.name.toLowerCase()}`, (tx) =>
+      pieces.forEach((f) => {
+        const name = nextName(catalog.name, names);
+        names.push(name);
+        const finishes = { ...(f.finishes ?? {}) };
+        if (!catalog.slots.trim) delete finishes.trim;
+        tx.update(f.id, {
+          item,
+          name,
+          size: catalog.size,
+          elevation: catalog.elevation,
+          finishes,
+        });
+      }),
+    );
+    return true;
+  }
+
+  // ── Furniture dragged in from the catalog ─────────────────────
+
+  /** A catalog card started being dragged: the furniture tool takes the item, ready for it to land. */
+  beginFurnitureDrag(item: string): void {
+    this.startFurniture(item);
+  }
+
+  /** A catalog drag is over a view: the ghost follows. */
+  furnitureDragOver(view: EditorView, clientX: number, clientY: number, alt: boolean): void {
+    if (this.tool.id !== "furniture") return;
+    this.useView(view);
+    const p = { clientX, clientY, shift: false, alt };
+    this.lastHover = p;
+    this.tool.onHover?.(p);
+  }
+
+  /** A catalog drag left the views: the ghost hides. */
+  furnitureDragLeave(): void {
+    if (this.tool.id !== "furniture") return;
+    this.lastHover = null;
+    this.tool.onHover?.(null);
+  }
+
+  /** A catalog drag landed on a view: the piece is placed there. */
+  dropFurniture(view: EditorView, clientX: number, clientY: number, alt: boolean): void {
+    if (this.tool.id !== "furniture") return;
+    this.useView(view);
+    this.tool.onClick?.({ clientX, clientY, shift: false, alt });
   }
 
   // ── Roofs ─────────────────────────────────────────────────────
@@ -1943,7 +2174,9 @@ export class Editor {
       return;
     }
     const noun = elementNoun(elements);
-    const label = elements.length > 1 ? `Delete ${plural(elements.length, noun)}` : `Delete ${noun}`;
+    const many =
+      noun === "furniture" ? `${elements.length} pieces of furniture` : plural(elements.length, noun);
+    const label = elements.length > 1 ? `Delete ${many}` : `Delete ${noun}`;
     this.transact(label, (tx) =>
       this.deleteWithOpenings(
         tx,
@@ -1966,22 +2199,24 @@ export class Editor {
   nudge(dx: number, dy: number): void {
     const blocks = this.selectedBlocks();
     const stairs = this.selectedStairs();
+    const furniture = this.selectedFurniture();
     const walls = this.selectedWalls();
     const wallIds = new Set(walls.map((w) => w.id));
     const openings = this.selectedOpenings().filter((o) => !wallIds.has(o.host));
-    if (!blocks.length && !stairs.length && !walls.length && !openings.length) return;
+    if (!blocks.length && !stairs.length && !furniture.length && !walls.length && !openings.length) return;
     const mergeKey = `nudge:${this.selection.join(",")}`;
     const wallLines: Map<string, WallLine> = walls.length
       ? planWallMove(this.walls(), wallIds)([dx, dy])
       : new Map();
     const follow = this.planOpenings()(wallLines);
     const slides = this.slideOpenings(openings, [dx, dy]);
-    if (!blocks.length && !stairs.length && !wallLines.size && !slides.size) return;
+    if (!blocks.length && !stairs.length && !furniture.length && !wallLines.size && !slides.size) return;
     this.transact(
       "Nudge",
       (tx) => {
         blocks.forEach(({ id, position: [x, y, z] }) => tx.update(id, { position: [x + dx, y + dy, z] }));
         stairs.forEach(({ id, start: [x, y] }) => tx.update(id, { start: [x + dx, y + dy] }));
+        furniture.forEach(({ id, position: [x, y] }) => tx.update(id, { position: [x + dx, y + dy] }));
         wallLines.forEach((line, id) => tx.update(id, line));
         follow.forEach((offset, id) => tx.update(id, { offset }));
         slides.forEach((offset, id) => tx.update(id, { offset }));
@@ -2055,6 +2290,14 @@ export class Editor {
       cuts: this.sync.cuts,
       rooms: this.roomInfos(level.id),
       blocks: this.blocks().filter((b) => b.level === level.id),
+      furniture: this.furniture()
+        .filter((f) => f.level === level.id)
+        .map((f) => ({
+          id: f.id,
+          footprint: furnitureFootprint(f),
+          strokes: furnitureStrokes(f),
+          high: f.elevation >= PLAN_CUT_HEIGHT,
+        })),
       stairs: this.stairs()
         .filter((s) => s.level === level.id)
         .flatMap((s) => {
@@ -2318,6 +2561,30 @@ export class Editor {
       this.tool.onHover?.(null);
     };
     const onContextMenu = (e: Event) => e.preventDefault();
+    // Catalog cards dragged onto the view: the furniture tool shows the piece and places it on drop.
+    const carriesFurniture = (e: DragEvent) => e.dataTransfer?.types.includes(FURNITURE_DRAG_TYPE) ?? false;
+    const onDragOver = (e: DragEvent) => {
+      if (!carriesFurniture(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      this.furnitureDragOver(view, e.clientX, e.clientY, e.altKey);
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (carriesFurniture(e) && !host.contains(e.relatedTarget as Node | null)) this.furnitureDragLeave();
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!carriesFurniture(e)) return;
+      e.preventDefault();
+      this.dropFurniture(view, e.clientX, e.clientY, e.altKey);
+    };
+    host.addEventListener("dragover", onDragOver);
+    host.addEventListener("dragleave", onDragLeave);
+    host.addEventListener("drop", onDrop);
+    this.disposers.push(() => {
+      host.removeEventListener("dragover", onDragOver);
+      host.removeEventListener("dragleave", onDragLeave);
+      host.removeEventListener("drop", onDrop);
+    });
 
     host.addEventListener("pointerdown", onDown, { capture: true });
     host.addEventListener("pointermove", onMove);
@@ -2459,6 +2726,11 @@ export class Editor {
       r: () => this.setTool("roof"),
       t: () => this.setTool("stair"),
       k: () => this.setTool("paint"),
+      i: () => this.setTool("furniture"),
+      " ": () => {
+        const pieces = this.selectedFurniture();
+        if (pieces.length) this.turnFurniture(pieces.map((f) => f.id));
+      },
       p: () => this.togglePlan(),
       f: () => this.frame(),
       pageup: () => this.stepLevel(1),

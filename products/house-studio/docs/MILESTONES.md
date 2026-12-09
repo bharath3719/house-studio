@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-07 (tool library and WASD movement)
+Status: Draft · Last updated: 2026-12-09 (M2 slice 4, furnishing)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -142,7 +142,7 @@ The M1 demo timed in Chrome on WebGPU, driving the real editor with mouse and ke
 
 - Roof generator from footprint: gable, hip, shed, flat; overhangs and pitch
 - Stairs: straight, L and U; auto openings in slabs above
-- Asset library (glTF) with search, drag and drop, wall/floor snapping, instancing
+- Furniture library with search, drag and drop, wall/floor snapping and shared geometry: a parametric starter catalog first, imported glTF models as assets in M3 ([ADR 0008](../../../docs/decisions/0008-furniture-from-a-parametric-catalog.md))
 - PBR materials: paint, tile, wood, stone presets; per-face assignment
 - Lighting: sun from location + date/time, interior lights, HDRI environments
 
@@ -317,6 +317,58 @@ That check found and fixed two things:
 
 - No mouse look: W walks toward where the orbit camera faces, and turning is still a left-drag orbit. There's no collision with walls or floors; that comes with the third-person walk (feature idea 4).
 - The library lists types; it doesn't add or edit them (that stays in the inspector), and has no search or thumbnails.
+
+### Slice 4: Furnishing and the furniture catalog ✔ (2026-12-09)
+
+Design in [ADR 0008](../../../docs/decisions/0008-furniture-from-a-parametric-catalog.md): furniture is a document entity placed from a parametric catalog in code. There are no model files yet; imported glTF models join in M3 as `Asset` entities.
+
+- `Furniture` entity: name, level, catalog item, position, height off the floor, rotation, size (width, depth, height) and two finishes. Document schema v10 (v9 loads unchanged). Pieces are elements: counted, selected, moved, nudged, deleted and hidden with their level.
+- A catalog of 34 pieces in seven categories:
+  - Living room: three-seat, two-seat and corner sofas, armchair, coffee and side tables, TV unit, wall TV, bookcase.
+  - Dining: rectangular and round tables, chair, sideboard. Bedroom: double, king and single beds, bedside table, chest of drawers, wardrobe.
+  - Kitchen: base, sink and wall units, cooker, fridge freezer, island. Bathroom: toilet, basin and vanity, bath, shower. Office: desk and chair. Decor: rug, floor lamp, plant.
+  - Each piece is built from boxes, rounded boxes and elliptic frusta for its size, so a wider sofa gets more seat, not stretched arms. An item the app doesn't know shows as a plain box.
+- Furniture tool (**I**): a catalog panel with search (names, rooms and keywords), category chips, and a card per piece drawn from its plan symbol with its size. Click a card, then the plan or 3D view; or drag a card onto either view.
+  - A ghost follows the pointer. Near a wall face the piece turns its back to the wall and stands against it, its nearer side on whole drawing steps from the face's end; near a second wall it slides into the corner. Elsewhere it keeps its turn and snaps to the grid. **Space** turns it a quarter; Alt places it freely.
+  - Room labels let clicks through while placing, since they sit where a table or rug goes.
+  - The tool rail's library lists the seven categories; picking one opens the catalog on it.
+- Dragging one piece with the select tool snaps it the same way; Space turns the selected pieces a quarter.
+- Inspector: name, type (swapping keeps the place, the facing and any finish the new piece has a slot for), position, width, depth, height, height off the floor and rotation, with Turn. Several pieces edit together. The project panel counts furniture.
+- Finishes: two slots per piece with names from the piece (Upholstery and Legs, Top and Base, Bedding and Frame, Fronts and Handles, Ceramic and Taps), defaulting to the piece's materials. The paint tool paints whichever slot is clicked.
+  - The material library gained a Fabric and leather category (wools, linens, bouclé, velvets and two leathers), white ceramic, black metal, stainless steel and chrome, and solid oak, ash and walnut for furniture.
+- 3D: each piece is one mesh per surface (its two slots, plus fixed materials for taps, hobs, screens and leaves), smooth where curved, with world-scale UVs. Geometry is shared by item and size, so every chair of one size uses one buffer. Wall units and the wall TV hang at their height.
+- Plan: each piece's symbol is the outlines of its parts seen from above, drawn thin over the floor; pieces hung above the 1.2 m cut are dashed. The footprint picks it.
+- Shared packages: `@keystone/engine-3d` picks report the part of an object that was hit (for painting a slot); `@keystone/ui` gained a sofa icon.
+
+**Verified:** 394 unit tests and 25 Playwright tests.
+
+- 15 new unit tests:
+  - The catalog: unique ids, known categories and materials, minimum sizes; every piece built inside its size at its default, smallest and a large size; outward normals in runs by slot; search; unknown items as boxes.
+  - Finish slots and defaults; footprints and symbols turning and moving with a piece; facing and quarter turns.
+  - Placement: each wall's two faces, standing against the nearest face on whole steps, sliding into a corner and out of a wall it would run into, the grid away from walls, Alt, and no snapping from behind a wall or past its ends. Schema v10.
+- 3 new Playwright tests:
+  - Search, an empty search, categories; a sofa clicked near a wall standing against it facing the room; a king bed into a corner; an armchair dragged from the catalog onto the plan; width, finish, turn and type changes with undo; delete and undo; reload; the armchair's 3D meshes showing its finishes.
+  - The tool rail's categories opening the catalog.
+  - A rug placed by clicking on a room's label, and the project's furniture count.
+- Every earlier Playwright test, the M1 demo included, still passes.
+
+Checked by eye in the built-in browser on WebGPU, dark and light, metric and imperial: an 8 × 6 m room furnished with a sofa, a king bed in a corner, a dining table with chairs, and a kitchen run with a dashed wall unit, in the plan and 3D; a sofa dragged to the opposite wall turning to face the room; Space turns with undo; the paint tool painting the sofa's upholstery and telling a bed's frame from its bedding.
+
+That check found and fixed four things:
+
+- A click on a room's label while placing selected the room and swapped the catalog out for the room's inspector; labels now let placing clicks through.
+- Table tops and legs used the floorboard woods, showing board joints and named "Oak floorboards"; furniture now defaults to new solid woods, and patterns with no joints draw no bevel between boards.
+- The project panel didn't count furniture, and the paint tool's hints didn't say furniture can be painted.
+
+**Not yet:**
+
+- Pieces don't snap to each other, so a kitchen run lines up only through the drawing steps; nothing stops pieces overlapping each other or walls once placed.
+- Pieces against a wall stay put when the wall moves; they don't follow it as openings do.
+- No imported models (M3, as `Asset` entities), no licensed packs, and no per-part finishes beyond the two slots.
+- No `InstancedMesh`; shared buffers only. Draw calls in a fully furnished 3-storey house aren't measured yet.
+- No light fittings that light the room (slice 5), no counters that join across units, no curtains or blinds hung on windows.
+
+Not checked by eye: the WebGL2 fallback, Safari, Firefox, dragging a card onto the 3D view (the Playwright test drags onto the plan).
 
 ## M3: Import v1 + exports → **MVP, private beta**
 

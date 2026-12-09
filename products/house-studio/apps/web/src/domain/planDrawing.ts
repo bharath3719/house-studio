@@ -62,6 +62,9 @@ export type PlanStyle =
   | "stair"
   | "stairLine"
   | "stairHidden"
+  | "furniture"
+  | "furnitureLine"
+  | "furnitureHigh"
   | "wallLow"
   | LayerStyle
   | "wall"
@@ -89,6 +92,9 @@ export const PLAN_STYLES: readonly PlanStyle[] = [
   "stair",
   "stairLine",
   "stairHidden",
+  "furniture",
+  "furnitureLine",
+  "furnitureHigh",
   "wallLow",
   "layerSolid",
   "layerConcrete",
@@ -118,7 +124,7 @@ export interface PlanItem {
   readonly closed: boolean;
 }
 
-export type PlanRegionKind = "opening" | "wall" | "block" | "stair" | "room" | "roof";
+export type PlanRegionKind = "opening" | "wall" | "block" | "stair" | "furniture" | "room" | "roof";
 
 /** An area that picks an entity in the plan. Also the outline drawn when it is selected. */
 export interface PlanRegion {
@@ -164,6 +170,16 @@ export interface PlanInput {
   }[];
   /** Stairs on the level, with their shape as shown now. */
   readonly stairs?: readonly { readonly id: string; readonly geometry: StairGeometry }[];
+  /**
+   * Furniture on the level: its footprint, its symbol (closed outlines and open lines, in plan), and
+   * whether it hangs above the cut (drawn dashed).
+   */
+  readonly furniture?: readonly {
+    readonly id: string;
+    readonly footprint: readonly Vec2[];
+    readonly strokes: readonly { readonly points: readonly Vec2[]; readonly closed: boolean }[];
+    readonly high: boolean;
+  }[];
   /** Stairs coming up from the level below: the openings they cut in this floor, and the stair seen through. */
   readonly stairsBelow?: readonly StairGeometry[];
   /** Wall outlines on the level below, drawn faintly. */
@@ -251,6 +267,7 @@ export function buildPlanDrawing(input: PlanInput): PlanDrawing {
   const openingRegions: PlanRegion[] = [];
   const wallRegions: PlanRegion[] = [];
   const blockRegions: PlanRegion[] = [];
+  const furnitureRegions: PlanRegion[] = [];
   const stairRegions: PlanRegion[] = [];
   const roomRegions: PlanRegion[] = [];
   const roofRegions: PlanRegion[] = [];
@@ -281,6 +298,15 @@ export function buildPlanDrawing(input: PlanInput): PlanDrawing {
     const footprint = blockFootprint(block);
     add_(block.id, "block", footprint);
     blockRegions.push({ id: block.id, kind: "block", polygon: footprint });
+  }
+
+  // Furniture under the cut: filled outlines with thin lines; above it (wall units, a TV): dashed.
+  for (const piece of input.furniture ?? []) {
+    for (const stroke of piece.strokes) {
+      const style: PlanStyle = piece.high ? "furnitureHigh" : stroke.closed ? "furniture" : "furnitureLine";
+      add_(piece.id, style, stroke.points, stroke.closed);
+    }
+    furnitureRegions.push({ id: piece.id, kind: "furniture", polygon: piece.footprint });
   }
 
   const byHost = new Map<string, OpeningEntity[]>();
@@ -348,6 +374,7 @@ export function buildPlanDrawing(input: PlanInput): PlanDrawing {
   const regions = [
     ...openingRegions,
     ...wallRegions,
+    ...furnitureRegions,
     ...blockRegions,
     ...stairRegions,
     ...roomRegions,

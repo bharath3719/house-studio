@@ -26,6 +26,7 @@ const paths = {
   rotate: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5V9H15",
   stair: "M3.5 20.5h4v-4h4v-4h4v-4h5M3.5 20.5V17M20.5 8.5V4",
   paint: "M4.5 4h12v5h-12zM16.5 6.5h3v5H11v3M10 14.5h2v6h-2z",
+  sofa: "M5 11V7.5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2V11M3 11h3.5v3.5h11V11H21v6H3zM5 17v2M19 17v2",
   chevronDown: "m6.5 9.5 5.5 5.5 5.5-5.5",
   chevronRight: "m9.5 6.5 5.5 5.5-5.5 5.5",
   sidebar: "M4 5h16v14H4zM9.5 5v14M6 8.5h1.5M6 11.5h1.5",

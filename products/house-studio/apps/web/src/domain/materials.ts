@@ -1,4 +1,6 @@
+import { furnitureItem, itemSlots } from "./furnitureCatalog";
 import type {
+  FurnitureEntity,
   HouseEntity,
   LayerHatch,
   MaterialCategory,
@@ -179,6 +181,28 @@ export const MATERIAL_LIBRARY: readonly MaterialEntity[] = [
     variation: 0.18,
     hatch: "timber",
   }),
+  // Solid wood for furniture (ADR 0008): glued-up staves with grain and no joints.
+  material("timber-oak", "Oak", "wood", "#c49a6c", {
+    pattern: "planks",
+    patternSize: [2400, 90],
+    roughness: 0.55,
+    variation: 0.07,
+    hatch: "timber",
+  }),
+  material("timber-ash", "Ash", "wood", "#dcc7a4", {
+    pattern: "planks",
+    patternSize: [2400, 90],
+    roughness: 0.55,
+    variation: 0.06,
+    hatch: "timber",
+  }),
+  material("timber-walnut", "Walnut", "wood", "#7a5436", {
+    pattern: "planks",
+    patternSize: [2400, 90],
+    roughness: 0.5,
+    variation: 0.08,
+    hatch: "timber",
+  }),
 
   // Stone.
   material("stone-limestone", "Limestone", "stone", "#d8cfbd", {
@@ -243,6 +267,62 @@ export const MATERIAL_LIBRARY: readonly MaterialEntity[] = [
     variation: 0.03,
     hatch: "solid",
   }),
+  material("metal-black", "Black metal", "metal", "#2a2c2f", {
+    roughness: 0.5,
+    metalness: 0.6,
+    variation: 0.02,
+    hatch: "solid",
+  }),
+  material("metal-stainless", "Stainless steel", "metal", "#b9bdc1", {
+    roughness: 0.32,
+    metalness: 0.9,
+    variation: 0.02,
+    hatch: "solid",
+  }),
+  material("metal-chrome", "Chrome", "metal", "#d2d5d8", {
+    roughness: 0.12,
+    metalness: 1,
+    variation: 0,
+    hatch: "solid",
+  }),
+
+  // Fabric and leather, for furniture (ADR 0008).
+  material("fabric-grey", "Grey wool", "fabric", "#8f9195", { patternSize: [180, 180], variation: 0.06 }),
+  material("fabric-charcoal", "Charcoal wool", "fabric", "#4b4d52", {
+    patternSize: [180, 180],
+    variation: 0.06,
+  }),
+  material("fabric-linen", "Natural linen", "fabric", "#cfc2ab", {
+    patternSize: [150, 150],
+    variation: 0.07,
+  }),
+  material("fabric-cream", "Cream bouclé", "fabric", "#e9e2d4", { patternSize: [120, 120], variation: 0.08 }),
+  material("fabric-white", "White cotton", "fabric", "#f1efea", { patternSize: [200, 200], variation: 0.03 }),
+  material("fabric-navy", "Navy velvet", "fabric", "#2f3b57", {
+    roughness: 0.75,
+    patternSize: [200, 200],
+    variation: 0.05,
+  }),
+  material("fabric-green", "Olive velvet", "fabric", "#6b6e46", {
+    roughness: 0.75,
+    patternSize: [200, 200],
+    variation: 0.05,
+  }),
+  material("fabric-terracotta", "Rust linen", "fabric", "#b0613f", {
+    patternSize: [150, 150],
+    variation: 0.07,
+  }),
+  material("leather-tan", "Tan leather", "fabric", "#9a6440", {
+    roughness: 0.55,
+    patternSize: [300, 300],
+    variation: 0.05,
+  }),
+  material("leather-black", "Black leather", "fabric", "#26272a", {
+    roughness: 0.5,
+    patternSize: [300, 300],
+    variation: 0.04,
+  }),
+  material("ceramic-white", "White ceramic", "tile", "#f7f7f4", { roughness: 0.15, variation: 0.01 }),
 
   // Roofing.
   material("roof-clay", "Clay roof tiles", "roofing", "#a65a3f", {
@@ -302,6 +382,7 @@ export const MATERIAL_CATEGORIES: readonly { id: MaterialCategory; name: string 
   { id: "masonry", name: "Brick and block" },
   { id: "concrete", name: "Concrete" },
   { id: "metal", name: "Metal" },
+  { id: "fabric", name: "Fabric and leather" },
   { id: "roofing", name: "Roofing" },
   { id: "core", name: "Inside walls" },
 ];
@@ -352,8 +433,11 @@ export const MAX_PATTERN_SIZE = 10_000;
 
 // ── Finishes ────────────────────────────────────────────────────
 
-/** A surface that can take a finish: a wall face, a room's floor, ceiling or walls, a roof, a stair. */
-export type FinishSlot = WallSide | "floor" | "ceiling" | "walls" | "covering" | "treads";
+/**
+ * A surface that can take a finish: a wall face, a room's floor, ceiling or walls, a roof, a stair, or a
+ * piece of furniture's main material or trim.
+ */
+export type FinishSlot = WallSide | "floor" | "ceiling" | "walls" | "covering" | "treads" | "main" | "trim";
 
 /** One surface of one entity. */
 export interface FinishTarget {
@@ -361,7 +445,7 @@ export interface FinishTarget {
   readonly slot: FinishSlot;
 }
 
-type Finished = WallEntity | RoomEntity | RoofEntity | StairEntity;
+type Finished = WallEntity | RoomEntity | RoofEntity | StairEntity | FurnitureEntity;
 
 /** What unset slots show (wall faces and room walls show the wall's own face instead). */
 export const FINISH_DEFAULTS = {
@@ -382,6 +466,8 @@ export function finishSlots(entity: { kind: string }): FinishSlot[] {
       return ["covering"];
     case "Stair":
       return ["treads"];
+    case "Furniture":
+      return itemSlots(furnitureItem((entity as FurnitureEntity).item));
     default:
       return [];
   }
@@ -408,12 +494,21 @@ export function withFinish(
   return next;
 }
 
-/** The material a room, roof or stair slot shows: its own, else the default. Undefined for room walls left unset. */
+/**
+ * The material a room, roof, stair or furniture slot shows: its own, else the default (a piece's item
+ * says what its slots default to). Undefined for room walls left unset.
+ */
 export function shownFinish(
-  entity: RoomEntity | RoofEntity | StairEntity,
+  entity: RoomEntity | RoofEntity | StairEntity | FurnitureEntity,
   slot: FinishSlot,
 ): string | undefined {
-  return finishOf(entity, slot) ?? (FINISH_DEFAULTS as Partial<Record<FinishSlot, string>>)[slot];
+  const own = finishOf(entity, slot);
+  if (own) return own;
+  if (entity.kind === "Furniture") {
+    const slots = furnitureItem(entity.item).slots;
+    return slot === "main" ? slots.main.material : slot === "trim" ? slots.trim?.material : undefined;
+  }
+  return (FINISH_DEFAULTS as Partial<Record<FinishSlot, string>>)[slot];
 }
 
 /** The ids of the materials an entity's layers or finishes name. */
@@ -464,8 +559,8 @@ export function materialUsage(entities: readonly HouseEntity[], id: string): Mat
       const wall = e as WallEntity;
       if (layered.has(wall.typeId)) walls++;
       for (const side of ["left", "right"] as const) if (wall.finishes?.[side] === id) surfaces++;
-    } else if (e.kind === "Room" || e.kind === "Roof" || e.kind === "Stair") {
-      const finished = e as RoomEntity | RoofEntity | StairEntity;
+    } else if (e.kind === "Room" || e.kind === "Roof" || e.kind === "Stair" || e.kind === "Furniture") {
+      const finished = e as RoomEntity | RoofEntity | StairEntity | FurnitureEntity;
       for (const slot of finishSlots(e)) if (shownFinish(finished, slot) === id) surfaces++;
     }
   }

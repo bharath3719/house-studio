@@ -1,6 +1,6 @@
 # PRD: 3D House Builder (`house-studio`)
 
-Status: Draft · Last updated: 2026-12-07
+Status: Draft · Last updated: 2026-12-09
 
 ## 1. Vision
 
@@ -47,7 +47,7 @@ Anyone with a house in mind, or a plan on paper, can produce a precise, beautifu
 - Levels (storeys), floor slabs, ceilings; rooms auto-detected with name and area
 - Synced 2D plan view and 3D view; dimensions
 - Roofs generated from footprint (gable, hip, shed, flat); stairs (straight, L, U)
-- Furniture/fixture library (glTF), drag and drop with snapping
+- Furniture/fixture library (a parametric starter catalog; glTF models imported as assets), drag and drop with snapping
 - PBR materials for walls, floors, surfaces; sun position; interior lights
 - Import v1: image/PDF underlay with scale calibration and trace tools; DXF linework with layer mapping; glTF/OBJ/FBX/STL as assets or reference
 - Undo/redo, autosave, local project files
@@ -99,12 +99,12 @@ Structural engineering calculations, MEP (plumbing, electrical, HVAC) design, pe
 
 ## 9. Open questions
 
-| #   | Question                                                                                       | Recommendation / decision                                                                                       |
-| --- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Q1  | Primary v1 user: prosumer (homeowners, designers, small builders) or professional architects?  | **Decided 2026-12-02:** homeowners and interior designers first; pro-grade foundations kept                     |
-| Q2  | Platform: web-first or desktop-first?                                                          | Web-first, Tauri desktop shell later ([ADR 0002](../../../docs/decisions/0002-web-first-typescript-threejs.md)) |
-| Q3  | Business model?                                                                                | Freemium: free modeling; paid imports (auto-recognition), photo mode, pro exports, collaboration                |
-| Q4  | DWG route: commercial ODA SDK, GPL LibreDWG as an isolated server-side converter, or DXF-only? | DXF in MVP; decide before M4 with a licensing review                                                            |
-| Q5  | Furniture/asset library source?                                                                | Own starter set + licensed packs + user uploads; brand catalogs later                                           |
-| Q6  | Final product name?                                                                            | Decide before private beta                                                                                      |
-| Q7  | Default units by region?                                                                       | Auto from locale, switchable per project                                                                        |
+| #   | Question                                                                                       | Recommendation / decision                                                                                                                                                              |
+| --- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1  | Primary v1 user: prosumer (homeowners, designers, small builders) or professional architects?  | **Decided 2026-12-02:** homeowners and interior designers first; pro-grade foundations kept                                                                                            |
+| Q2  | Platform: web-first or desktop-first?                                                          | Web-first, Tauri desktop shell later ([ADR 0002](../../../docs/decisions/0002-web-first-typescript-threejs.md))                                                                        |
+| Q3  | Business model?                                                                                | Freemium: free modeling; paid imports (auto-recognition), photo mode, pro exports, collaboration                                                                                       |
+| Q4  | DWG route: commercial ODA SDK, GPL LibreDWG as an isolated server-side converter, or DXF-only? | DXF in MVP; decide before M4 with a licensing review                                                                                                                                   |
+| Q5  | Furniture/asset library source?                                                                | Own starter set (built as a parametric catalog, [ADR 0008](../../../docs/decisions/0008-furniture-from-a-parametric-catalog.md)) + licensed packs + user uploads; brand catalogs later |
+| Q6  | Final product name?                                                                            | Decide before private beta                                                                                                                                                             |
+| Q7  | Default units by region?                                                                       | Auto from locale, switchable per project                                                                                                                                               |

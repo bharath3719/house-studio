@@ -1,5 +1,6 @@
 import { Icon, Kbd, ToolButton, Toolbar, ToolbarSeparator, type IconName } from "@keystone/ui";
 import { useState, type MouseEvent } from "react";
+import { FURNITURE_CATEGORIES, searchCatalog } from "../domain/furnitureCatalog";
 import { openingTypesOf, type OpeningCategory } from "../domain/openingTypes";
 import type { RoofShapeName } from "../domain/roofs";
 import type { StairShape } from "../domain/schema";
@@ -48,6 +49,7 @@ const TOOLS: readonly ToolEntry[] = [
   { tool: "dimension", icon: "dimension", label: "Dimension", group: "Dimensions", shortcut: "M" },
   { tool: "roof", icon: "roof", label: "Roof", group: "Roofs", shortcut: "R" },
   { tool: "stair", icon: "stair", label: "Stair", group: "Stairs", shortcut: "T" },
+  { tool: "furniture", icon: "sofa", label: "Furniture", group: "Furniture", shortcut: "I" },
   { tool: "paint", icon: "paint", label: "Paint", group: "Paint", shortcut: "K" },
   { tool: "block", icon: "cube", label: "Block", group: "Blocks", shortcut: "B" },
 ];
@@ -130,6 +132,26 @@ function typeChoices(editor: Editor, tool: ToolId): TypeChoice[] {
         pick: start(() => editor.setStairSettings({ shape: s.id })),
       }));
     }
+    case "furniture": {
+      // The catalog's categories: picking one shows it in the catalog and chooses its first piece,
+      // unless the chosen piece is already one of them.
+      const settings = editor.furnitureSettings.get();
+      return FURNITURE_CATEGORIES.map((c) => {
+        const items = searchCatalog("", c.id);
+        return {
+          id: c.id,
+          name: c.name,
+          detail: String(items.length),
+          current: settings.category === c.id,
+          pick: start(() =>
+            editor.setFurnitureSettings({
+              category: c.id,
+              ...(items.some((i) => i.id === settings.item) ? {} : { item: items[0]!.id }),
+            }),
+          ),
+        };
+      });
+    }
     default:
       return [];
   }
@@ -140,7 +162,7 @@ const release = (e: MouseEvent<HTMLButtonElement>) => e.currentTarget.blur();
 
 /**
  * The tool rail: icons, or, expanded, every tool with the types it can place (wall types, door and
- * window types, roof and stair shapes). Picking a type starts its tool with that type. Whether it's
+ * window types, roof and stair shapes, furniture categories). Picking a type starts its tool with that type. Whether it's
  * expanded is remembered in this browser.
  */
 export function ToolRail() {
@@ -194,6 +216,7 @@ function ToolLibrary({ onCollapse }: { onCollapse: () => void }) {
   useSignal(editor.openingSettings);
   useSignal(editor.roofSettings);
   useSignal(editor.stairSettings);
+  useSignal(editor.furnitureSettings);
   const [closed, setClosed] = useState<ReadonlySet<ToolId>>(new Set());
   const flip = (tool: ToolId) => {
     const next = new Set(closed);

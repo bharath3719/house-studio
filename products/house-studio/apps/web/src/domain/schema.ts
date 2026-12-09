@@ -65,7 +65,17 @@ export type LayerHatch =
 
 /** What a material is, for grouping in the picker. `core` materials sit inside walls (insulation, studs, air). */
 export type MaterialCategory =
-  "paint" | "plaster" | "tile" | "wood" | "stone" | "masonry" | "concrete" | "metal" | "roofing" | "core";
+  | "paint"
+  | "plaster"
+  | "tile"
+  | "wood"
+  | "stone"
+  | "masonry"
+  | "concrete"
+  | "metal"
+  | "fabric"
+  | "roofing"
+  | "core";
 
 /**
  * How a material's surface is laid out: one colour (`plain`), a grid (`tiles`), courses offset by half
@@ -120,6 +130,11 @@ export interface RoofFinishes {
 }
 export interface StairFinishes {
   readonly treads?: string;
+}
+/** A piece of furniture's two finishes: its main material and its trim (legs, handles, frame, taps). */
+export interface FurnitureFinishes {
+  readonly main?: string;
+  readonly trim?: string;
 }
 
 /** One layer of a wall type: a material (see `materials.ts`) and how thick it is. */
@@ -331,6 +346,30 @@ export interface StairEntity extends Entity {
   readonly finishes?: StairFinishes;
 }
 
+/**
+ * A piece of furniture or a fixture: a sofa, a bed, a kitchen cabinet, a toilet. It names an item in the
+ * built-in catalog (`furnitureCatalog.ts`), whose code builds its parts for its size; it keeps where it
+ * stands, which way it faces, its size and finishes. See ADR 0008.
+ */
+export interface FurnitureEntity extends Entity {
+  readonly kind: "Furniture";
+  readonly name: string;
+  /** Id of the level it stands on. */
+  readonly level: string;
+  /** A catalog item id. One the app doesn't know shows as a plain box of its size. */
+  readonly item: string;
+  /** Centre of its footprint in plan, mm. */
+  readonly position: Vec2;
+  /** Height of its underside above the level's floor, mm: 0 for floor pieces, more for wall-hung ones. */
+  readonly elevation: number;
+  /** Turn about the vertical, radians counter-clockwise. At 0 its front faces −y. */
+  readonly rotation: number;
+  /** Width (across its front), depth (front to back) and height, mm. */
+  readonly size: Vec3;
+  /** Its main and trim materials, by id; unset ones show the item's defaults. */
+  readonly finishes?: FurnitureFinishes;
+}
+
 export type HouseEntity =
   | ProjectEntity
   | LevelEntity
@@ -342,12 +381,14 @@ export type HouseEntity =
   | RoomEntity
   | RoofEntity
   | StairEntity
+  | FurnitureEntity
   | DimensionEntity;
 /**
  * Entities the user places (counted and deletable), as opposed to settings, levels and rooms. All but
  * roofs can be moved; roofs follow the walls they stand on.
  */
-export type ElementEntity = BlockEntity | WallEntity | OpeningEntity | RoofEntity | StairEntity;
+export type ElementEntity =
+  BlockEntity | WallEntity | OpeningEntity | RoofEntity | StairEntity | FurnitureEntity;
 /** Notes on the drawing: selectable and deletable, but not part of the model or counted. */
 export type AnnotationEntity = DimensionEntity;
 /** Entities that can be picked in the viewport and selected. */
@@ -405,6 +446,9 @@ export const MIN_STAIR_GOING = 100;
 export const MIN_STAIR_RISERS = 2;
 export const MAX_STAIR_RISERS = 60;
 
+/** Smallest furniture width, depth and height, mm. */
+export const MIN_FURNITURE_SIZE = 10;
+
 export const HOUSE_SCHEMA: Schema = {
   format: "house-studio/document",
   // v2 (M1 slice 1): adds Wall entities. v3 (M1 slice 2): adds Opening entities; older documents
@@ -418,7 +462,8 @@ export const HOUSE_SCHEMA: Schema = {
   // v9 (M2 slice 3): adds Material entities and finishes on walls, rooms, roofs and stairs. The built-in
   // layer materials keep their ids as library materials, so v8 documents copy in the ones their wall
   // types use and otherwise load unchanged (ADR 0007).
-  version: 9,
+  // v10 (M2 slice 4): adds Furniture entities; v9 documents have none, so they upgrade unchanged (ADR 0008).
+  version: 10,
   migrations: {
     1: (doc) => doc,
     2: (doc) => doc,
@@ -436,6 +481,7 @@ export const HOUSE_SCHEMA: Schema = {
     6: (doc) => doc,
     7: (doc) => doc,
     8: (doc) => ({ ...doc, entities: ensureMaterials(doc.entities as HouseEntity[]) }),
+    9: (doc) => doc,
   },
 };
 
@@ -448,8 +494,9 @@ export { isMaterial } from "./materials";
 export const isOpening = (e: Entity | undefined): e is OpeningEntity => e?.kind === "Opening";
 export const isRoof = (e: Entity | undefined): e is RoofEntity => e?.kind === "Roof";
 export const isStair = (e: Entity | undefined): e is StairEntity => e?.kind === "Stair";
+export const isFurniture = (e: Entity | undefined): e is FurnitureEntity => e?.kind === "Furniture";
 export const isElement = (e: Entity | undefined): e is ElementEntity =>
-  isBlock(e) || isWall(e) || isOpening(e) || isRoof(e) || isStair(e);
+  isBlock(e) || isWall(e) || isOpening(e) || isRoof(e) || isStair(e) || isFurniture(e);
 export const isDimension = (e: Entity | undefined): e is DimensionEntity => e?.kind === "Dimension";
 export const isAnnotation = (e: Entity | undefined): e is AnnotationEntity => isDimension(e);
 export const isSelectable = (e: Entity | undefined): e is SelectableEntity =>
@@ -601,6 +648,24 @@ export function createStair(
   };
 }
 
+/** A piece of furniture. Pass its item's size (see `furnitureCatalog.ts`). */
+export function createFurniture(
+  init: Partial<Omit<FurnitureEntity, "kind">> & Pick<FurnitureEntity, "item" | "position" | "size">,
+): FurnitureEntity {
+  return {
+    id: init.id ?? createId("furniture"),
+    kind: "Furniture",
+    name: init.name ?? "Furniture",
+    level: init.level ?? GROUND_LEVEL_ID,
+    item: init.item,
+    position: init.position,
+    elevation: init.elevation ?? 0,
+    rotation: init.rotation ?? 0,
+    size: init.size,
+    ...(init.finishes ? { finishes: init.finishes } : {}),
+  };
+}
+
 export function createDimension(
   init: Partial<Omit<DimensionEntity, "kind">> & Pick<DimensionEntity, "start" | "end">,
 ): DimensionEntity {
@@ -620,7 +685,7 @@ export function createDimension(
 
 /**
  * Makes a loaded document well-formed: adds a Project entity and a level if there are none, puts
- * walls, blocks, rooms, roofs, stairs and dimensions whose level is missing on the lowest level, drops openings
+ * walls, blocks, rooms, roofs, stairs, furniture and dimensions whose level is missing on the lowest level, drops openings
  * whose host wall is missing (they could never be shown or selected) and roofs whose outline and edges
  * don't match up, and gives every wall a type that
  * matches its thickness (see `ensureWallTypes`). Rooms are settled separately (`prepareDocument`),
@@ -641,7 +706,7 @@ export function ensureProject(entities: readonly HouseEntity[]): HouseEntity[] {
     .filter((e) => !isOpening(e) || walls.has(e.host))
     .filter((e) => !isRoof(e) || (e.outline.length >= 3 && e.edges.length === e.outline.length))
     .map((e) =>
-      (isWall(e) || isBlock(e) || isRoom(e) || isRoof(e) || isStair(e) || isDimension(e)) &&
+      (isWall(e) || isBlock(e) || isRoom(e) || isRoof(e) || isStair(e) || isFurniture(e) || isDimension(e)) &&
       !levelIds.has(e.level)
         ? { ...e, level: lowest }
         : e,

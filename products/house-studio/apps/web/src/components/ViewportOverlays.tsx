@@ -48,6 +48,7 @@ function emptyHint(tool: string) {
   if (tool === "wall") return "Click to place the first corner, then each corner in turn";
   if (tool === "block") return "Click the ground to place a block";
   if (tool === "dimension") return "Click two points, then where the dimension line goes";
+  if (tool === "furniture") return "Click to place the chosen piece, or drag one in from the catalog";
   if (tool === "door" || tool === "window")
     return (
       <>

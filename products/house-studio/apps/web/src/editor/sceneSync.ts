@@ -25,6 +25,8 @@ import {
   type Material,
   type Object3D,
 } from "three";
+import { furnitureItem } from "../domain/furnitureCatalog";
+import { furnitureMesh } from "../domain/furnitureModel";
 import { defaultCeilingHeight, levelAbove } from "../domain/levels";
 import {
   cutColor,
@@ -62,6 +64,7 @@ import {
 import {
   isBlock,
   isDimension,
+  isFurniture,
   isLevel,
   isOpening,
   isRoof,
@@ -69,6 +72,7 @@ import {
   isStair,
   isWall,
   type BlockEntity,
+  type FurnitureEntity,
   type HouseEntity,
   type LevelEntity,
   type MaterialEntity,
@@ -115,6 +119,20 @@ export interface SceneSource {
   roofs(): RoofEntity[];
   stairs(): StairEntity[];
   blocks(): BlockEntity[];
+  furniture(): FurnitureEntity[];
+}
+
+/** One mesh's worth of a piece of furniture: the triangles of one surface (a slot or a fixed material). */
+interface FurniturePiece {
+  readonly surface: string;
+  readonly geometry: BufferGeometry;
+  readonly edges: EdgesGeometry;
+}
+
+/** A piece's geometry for an item at a size, shared by every piece like it. */
+interface SharedFurniture {
+  readonly pieces: readonly FurniturePiece[];
+  users: number;
 }
 
 /** A room as found from the walls right now, for labels and the inspector. */
@@ -294,6 +312,9 @@ export class SceneSync {
   private readonly floorKeys = new Map<string, string>();
   private readonly roofKeys = new Map<string, string>();
   private readonly stairKeys = new Map<string, string>();
+  /** Furniture geometry by item and size, shared (ADR 0008), and which shape each piece uses. */
+  private readonly furnitureShapes = new Map<string, SharedFurniture>();
+  private readonly furnitureKeys = new Map<string, { shape: string; look: string }>();
   /** Slabs, ceilings and not-yet-named floors, one group per level. */
   private readonly levelGroups = new Map<string, { group: Group; key: string }>();
   /** The level each object stands on, for hiding levels. */
@@ -403,10 +424,16 @@ export class SceneSync {
       else if (isStair(before) || isStair(after)) modelChanged = true;
       else if (isDimension(before) || isDimension(after))
         continue; // drawn as overlays
-      else if (isBlock(after)) this.upsertBlock(after);
+      else if (isFurniture(before) || isFurniture(after)) {
+        if (isFurniture(after)) this.upsertFurniture(after);
+        else this.removeFurniture(id);
+      } else if (isBlock(after)) this.upsertBlock(after);
       else if (!after) this.removeBlock(id);
     }
-    if (levelsChanged) for (const block of this.source.blocks()) this.upsertBlock(block);
+    if (levelsChanged) {
+      for (const block of this.source.blocks()) this.upsertBlock(block);
+      for (const piece of this.source.furniture()) this.upsertFurniture(piece);
+    }
     if (modelChanged || levelsChanged) this.syncModel();
   }
 
@@ -452,6 +479,87 @@ export class SceneSync {
     this.viewport.remove(id);
     this.materials.get(id)?.dispose();
     this.materials.delete(id);
+  }
+
+  // ── Furniture ─────────────────────────────────────────────────
+
+  /** A piece's shape for its item and size, built once and shared by every piece like it. */
+  private furnitureShape(key: string, piece: FurnitureEntity): SharedFurniture {
+    let shared = this.furnitureShapes.get(key);
+    if (shared) return shared;
+    const mesh = furnitureMesh(furnitureItem(piece.item).parts(piece.size));
+    const pieces = mesh.groups.map((group): FurniturePiece => {
+      const positions = mesh.positions.slice(group.start * 3, (group.start + group.count) * 3);
+      const normals = mesh.normals.slice(group.start * 3, (group.start + group.count) * 3);
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("position", new BufferAttribute(positions, 3));
+      geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+      addUVs(geometry, positions, normals);
+      geometry.computeBoundingSphere();
+      return { surface: group.surface, geometry, edges: new EdgesGeometry(geometry, 25) };
+    });
+    shared = { pieces, users: 0 };
+    this.furnitureShapes.set(key, shared);
+    return shared;
+  }
+
+  private releaseFurnitureShape(key: string): void {
+    const shared = this.furnitureShapes.get(key);
+    if (!shared || --shared.users > 0) return;
+    for (const piece of shared.pieces) {
+      piece.geometry.dispose();
+      piece.edges.dispose();
+    }
+    this.furnitureShapes.delete(key);
+  }
+
+  /** The material a piece's surface shows: its slot's finish, or the part's fixed material. */
+  private furnitureMaterial(piece: FurnitureEntity, surface: string): MeshStandardMaterial {
+    if (surface.startsWith("material:")) return this.finish(surface.slice("material:".length));
+    return this.finish(shownFinish(piece, surface === "trim" ? "trim" : "main") ?? "generic");
+  }
+
+  /**
+   * Shows a piece: one mesh per surface (main, trim, fixed materials), each knowing its slot so the paint
+   * tool can tell which was clicked. Moving or turning only moves the object; a new size or item swaps in
+   * the shared shape for it.
+   */
+  private upsertFurniture(piece: FurnitureEntity): void {
+    const shape = `${piece.item}:${piece.size.map((v) => Math.round(v * 10) / 10).join("x")}`;
+    const look = JSON.stringify(piece.finishes ?? {});
+    const previous = this.furnitureKeys.get(piece.id);
+    let group = this.viewport.get(piece.id) as Group | undefined;
+    if (!group || previous?.shape !== shape || previous.look !== look) {
+      const shared = this.furnitureShape(shape, piece);
+      shared.users++;
+      const next = new Group();
+      for (const part of shared.pieces) {
+        const mesh = new Mesh(part.geometry, this.furnitureMaterial(piece, part.surface));
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData.part = part.surface;
+        mesh.add(this.helperLines(part.edges, this.edgeMaterial));
+        next.add(mesh);
+      }
+      this.viewport.add(piece.id, next);
+      if (previous) this.releaseFurnitureShape(previous.shape);
+      this.furnitureKeys.set(piece.id, { shape, look });
+      group = next;
+    }
+    group.position.set(piece.position[0], piece.position[1], this.elevationOf(piece.level) + piece.elevation);
+    group.rotation.set(0, 0, piece.rotation);
+    this.objectLevels.set(piece.id, piece.level);
+    group.visible = this.visible(piece.level);
+    this.viewport.requestRender();
+  }
+
+  private removeFurniture(id: string): void {
+    const previous = this.furnitureKeys.get(id);
+    if (!previous) return;
+    this.furnitureKeys.delete(id);
+    this.objectLevels.delete(id);
+    this.viewport.remove(id);
+    this.releaseFurnitureShape(previous.shape);
   }
 
   // ── Walls and openings ────────────────────────────────────────
@@ -1119,6 +1227,7 @@ export class SceneSync {
 
   dispose(): void {
     for (const id of [...this.materials.keys()]) this.removeBlock(id);
+    for (const id of [...this.furnitureKeys.keys()]) this.removeFurniture(id);
     for (const id of [
       ...this.wallKeys.keys(),
       ...this.openingKeys.keys(),
