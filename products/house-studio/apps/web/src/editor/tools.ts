@@ -437,7 +437,7 @@ export class SelectTool implements Tool {
         piece.position[0] + ground[0] - drag.start[0],
         piece.position[1] + ground[1] - drag.start[1],
       ];
-      const placed = this.editor.snapFurniture(want, piece.item, piece.size, piece.rotation, p.alt, p);
+      const placed = this.editor.snapFurniture(want, piece.item, piece.size, piece.rotation, p.alt, p, piece);
       drag.tx.update(piece.id, {
         position: placed.position,
         rotation: placed.rotation,

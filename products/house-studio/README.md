@@ -1,6 +1,6 @@
 # house-studio: 3D House Builder
 
-**Status:** M1 Core modeling done (walls, doors and windows, rooms and levels, plan view and dimensions, wall types with layers, and the demo run); M2 in progress (roofs, stairs, materials, furnishing and lighting done; the M2 demo run next) · **Codename:** `house-studio` (placeholder name)
+**Status:** M1 Core modeling done (walls, doors and windows, rooms and levels, plan view and dimensions, wall types with layers, and the demo run); M2 done (roofs, stairs, materials, furnishing, lighting, and the demo run); M3, import and exports, next · **Codename:** `house-studio` (placeholder name)
 
 Design top-tier 3D houses in the browser. Draw walls, rooms, roofs and stairs with real precision, or **import what you already have** (a photo of a floor plan, a PDF, DXF/DWG, IFC, or 3D models) and get an **editable** parametric house, not a dead mesh. Furnish it, light it, render it photoreal, export drawings and models.
 

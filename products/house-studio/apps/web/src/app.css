@@ -1218,6 +1218,11 @@ div.inspector__warning {
   font-size: var(--text-sm);
 }
 
+/* Two lines whatever the pointer is over, so the swatches below never jump as it leaves the view. */
+.paint-target {
+  min-height: 2lh;
+}
+
 /* ── Furniture catalog ─────────────────────────────── */
 
 .furniture-catalog {

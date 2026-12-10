@@ -189,6 +189,8 @@ input {
   background: var(--bg-panel);
   border-left: 1px solid var(--border);
   overflow-y: auto;
+  /* Room for the scrollbar whether or not it shows, so the panel's contents don't rewrap as it comes and goes. */
+  scrollbar-gutter: stable;
 }
 
 .ui-shell__status {

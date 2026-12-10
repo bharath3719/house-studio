@@ -124,11 +124,14 @@ test("M2 stairs: a stair climbs to the level above, opens its floor, changes sha
   await risers.fill("12");
   await risers.press("Enter");
   await expect(page.getByTestId("stair-riser")).toHaveText("241.7 mm");
+  // A U keeps its landing at the same share of the climb: 9 of 17 risers, so 6 of 12.
+  await expect(page.getByTestId("stair-split")).toHaveValue("6");
   const warnings = page.getByTestId("stair-warnings");
   await expect(warnings).toContainText("241.7 mm");
   await expect(warnings.getByRole("listitem")).toHaveCount(3);
   await page.getByTestId("stair-fit-risers").click();
   await expect(risers).toHaveValue("17");
+  await expect(page.getByTestId("stair-split")).toHaveValue("9");
   await expect(warnings).toHaveCount(0);
 
   // Up on Level 1 its footprint is an opening in the floor, drawn with the stair seen from above.

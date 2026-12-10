@@ -76,6 +76,11 @@ export interface FurniturePlacementOptions {
   readonly step: number;
   /** Alt: no snapping at all. */
   readonly free?: boolean;
+  /**
+   * Pieces already standing on the level at the same height (not counting the one being placed): a piece
+   * against a wall slides against their sides and never ends up overlapping them.
+   */
+  readonly others?: readonly Pick<FurnitureEntity, "position" | "rotation" | "size">[];
 }
 
 export interface FurniturePlacement {
@@ -94,7 +99,10 @@ const snapTo = (v: number, step: number) => (step > 0 ? Math.round(v / step) * s
  * Near a wall face, with the point on the face's open side and over its length, it turns its back to the
  * face and stands against it, its nearer side a whole number of steps from the face's nearer end; if a
  * second face square to the first is within reach of its side, it slides against that one into the corner.
- * Elsewhere it keeps `rotation` and snaps to the grid. With `free`, it goes exactly where the point is.
+ * Of two faces about as near (in a corner), it backs onto the one `rotation` already faces away from.
+ * Pieces already along the face (`others`) work like that too: it slides against the side of one within
+ * reach, and out of any it would overlap, staying on the face between the walls across it. Elsewhere it
+ * keeps `rotation` and snaps to the grid. With `free`, it goes exactly where the point is.
  */
 export function placeFurniture(
   point: Vec2,
@@ -106,7 +114,12 @@ export function placeFurniture(
   if (options.free) return { position: point, rotation, face: null, corner: false };
   const w = size[0];
   const d = size[1];
-  let best: { face: WallFace; along: number; length: number; gap: number } | null = null;
+  // Which way the piece faces now. Near two faces about as close as each other (in a corner), it backs
+  // onto the one it would face away from as turned, so Space picks the wall rather than the pointer's
+  // last millimetres; a face clearly nearer still wins.
+  const front: Vec2 = [Math.sin(rotation), -Math.cos(rotation)];
+  const tie = options.reach / 4;
+  let best: { face: WallFace; along: number; length: number; gap: number; score: number } | null = null;
   for (const face of faces) {
     const edge = sub(face.b, face.a);
     const length = Math.hypot(edge[0], edge[1]);
@@ -117,7 +130,8 @@ export function placeFurniture(
     if (out < 0 || out > d / 2 + options.reach) continue;
     if (along < 0 || along > length) continue;
     const gap = Math.abs(out - d / 2);
-    if (!best || gap < best.gap) best = { face, along, length, gap };
+    const score = gap + (Math.abs(dot(front, face.normal)) > 0.7 ? 0 : tie);
+    if (!best || score < best.score) best = { face, along, length, gap, score };
   }
   if (!best) {
     return {
@@ -138,6 +152,9 @@ export function placeFurniture(
   // crossed by it.
   let corner = false;
   let nearest = options.reach;
+  // The stretch of the face the piece can stand on: its length, cut short by walls across it.
+  let lo = 0;
+  let hi = length;
   for (const other of faces) {
     if (other === face) continue;
     const facing = dot(other.normal, u);
@@ -147,6 +164,8 @@ export function placeFurniture(
     const out0 = dot(sub(other.a, face.a), face.normal);
     const out1 = dot(sub(other.b, face.a), face.normal);
     if (Math.max(out0, out1) < Math.min(d, 100) || Math.min(out0, out1) > 1) continue;
+    if (facing < 0 && best.along < at) hi = Math.min(hi, at);
+    if (facing > 0 && best.along > at) lo = Math.max(lo, at);
     // Facing back along u (−u): the wall is on the +u side, against the piece's +u side; and vice versa.
     // The piece must be on the side the face looks to (not behind its wall).
     if (facing < 0 ? along >= at : along <= at) continue;
@@ -159,6 +178,39 @@ export function placeFurniture(
     along = facing < 0 ? at - w / 2 : at + w / 2;
     corner = true;
   }
+
+  // Beside pieces already along this face (a kitchen run, a bedside table by a bed): a side within reach
+  // of one of theirs slides against it, unless a corner is nearer; and it doesn't stay overlapping one
+  // while there's room on the face beside it. It never leaves the face or goes into a wall across it.
+  const spans = spansAlong(face, u, d, options.others ?? []);
+  if (spans.length) {
+    const half = w / 2;
+    const fits = (at: number) => at - half > lo - 0.5 && at + half < hi + 0.5;
+    let reach = corner ? Math.max(0, nearest) : options.reach;
+    let beside: number | null = null;
+    for (const [n0, n1] of spans) {
+      for (const [gap, at] of [
+        [Math.abs(best.along - half - n1), n1 + half],
+        [Math.abs(best.along + half - n0), n0 - half],
+      ] as const) {
+        if (gap > reach || !fits(at)) continue;
+        reach = gap;
+        beside = at;
+      }
+    }
+    const before = along;
+    if (beside !== null) along = beside;
+    // Out of an overlap the shorter way that fits, once per piece at most (a row of them pushes it along).
+    for (let i = 0; i < spans.length; i++) {
+      const hit = spans.find(([n0, n1]) => along - half < n1 - 0.5 && along + half > n0 + 0.5);
+      if (!hit) break;
+      const from = along;
+      const ways = [hit[0] - half, hit[1] + half].filter(fits);
+      if (!ways.length) break;
+      along = ways.reduce((a, b) => (Math.abs(b - from) < Math.abs(a - from) ? b : a));
+    }
+    if (along !== before) corner = false;
+  }
   const base = add(face.a, [u[0] * along, u[1] * along]);
   return {
     position: add(base, [face.normal[0] * (d / 2), face.normal[1] * (d / 2)]),
@@ -166,6 +218,27 @@ export function placeFurniture(
     face,
     corner,
   };
+}
+
+/**
+ * Where pieces stand along a wall face, as [from, to] distances along it: those whose footprints reach
+ * into the strip a piece `depth` deep against the face would take, so they'd sit beside it.
+ */
+function spansAlong(
+  face: WallFace,
+  u: Vec2,
+  depth: number,
+  others: readonly Pick<FurnitureEntity, "position" | "rotation" | "size">[],
+): [number, number][] {
+  const spans: [number, number][] = [];
+  for (const other of others) {
+    const corners = furnitureFootprint(other).map((c) => sub(c, face.a));
+    const outs = corners.map((c) => dot(c, face.normal));
+    if (Math.max(...outs) <= 1 || Math.min(...outs) >= depth - 1) continue;
+    const alongs = corners.map((c) => dot(c, u));
+    spans.push([Math.min(...alongs), Math.max(...alongs)]);
+  }
+  return spans;
 }
 
 /** How far a point inside a room is from its nearest edge. */

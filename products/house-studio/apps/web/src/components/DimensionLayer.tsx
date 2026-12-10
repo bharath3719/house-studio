@@ -28,6 +28,7 @@ export function DimensionLayer({ view }: { view: EditorView }) {
 
   const units = editor.units;
   const rect = view.host.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null; // hidden: laid out again when shown
   const z = editor.elevation;
   const project = (p: Vec2) => {
     const s = view.toScreen([p[0], p[1], z]);

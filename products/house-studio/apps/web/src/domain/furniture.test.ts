@@ -1,3 +1,4 @@
+import type { Vec2 } from "@keystone/geometry";
 import { describe, expect, it } from "vitest";
 import {
   furnitureFootprint,
@@ -238,6 +239,68 @@ describe("placeFurniture", () => {
     expect(outside.position[1]).toBeCloseTo(-100 - 300);
     // Far from any face.
     expect(placeFurniture([8000, 8000], [600, 600], 0, faces, options).face).toBeNull();
+  });
+
+  // A base unit 600 × 600 in the north-east corner, back to the east face (front facing west).
+  const corner = {
+    position: [3600, 2600] as Vec2,
+    rotation: rotationFacing([-1, 0]),
+    size: [600, 600, 900] as Vec3,
+  };
+
+  it("slides against the side of a piece already along the face", () => {
+    // An 800 sink unit wanted 70 mm short of the corner unit: it closes the gap rather than keeping to steps.
+    const placed = placeFurniture([3600, 1830], [800, 600], 0, faces, { ...options, others: [corner] });
+    expect(placed.face?.wall).toBe("e");
+    expect(placed.position[0]).toBeCloseTo(3900 - 300);
+    expect(placed.position[1]).toBeCloseTo(2300 - 400);
+    // And the next unit along, wanted 40 mm into the sink, slides out against it.
+    const sink = { position: placed.position, rotation: placed.rotation, size: [800, 600, 900] as Vec3 };
+    const next = placeFurniture([3600, 1240], [600, 600], 0, faces, { ...options, others: [corner, sink] });
+    expect(next.position[1]).toBeCloseTo(1500 - 300);
+  });
+
+  it("never overlaps a piece along the face, and ignores pieces out in the room", () => {
+    // Wanted right on top of the corner unit, turned like it: pushed out along the face, beside it.
+    const west = rotationFacing([-1, 0]);
+    const placed = placeFurniture([3600, 2550], [600, 600], west, faces, { ...options, others: [corner] });
+    expect(placed.position[1]).toBeCloseTo(2300 - 300);
+    expect(placed.corner).toBe(false);
+    // A table 1.5 m out from the east face doesn't stand in the way of a unit against it.
+    const table = { position: [2100, 1500] as Vec2, rotation: 0, size: [1200, 800, 750] as Vec3 };
+    const free = placeFurniture([3600, 1500], [600, 600], 0, faces, { ...options, others: [table] });
+    expect(free.position).toEqual(placeFurniture([3600, 1500], [600, 600], 0, faces, options).position);
+  });
+
+  it("slides out of a piece the way that keeps it on the face, never into the wall across it", () => {
+    // A sofa 2100 long against the west face, running into the north-west corner. A 450 lamp wanted over its
+    // north end, against the north face, goes east of it: west would put it inside the west wall.
+    const sofa = {
+      position: [560, 1850] as Vec2,
+      rotation: rotationFacing([1, 0]),
+      size: [2100, 920, 800] as Vec3,
+    };
+    const lamp = placeFurniture([400, 2650], [450, 450], 0, faces, { ...options, others: [sofa] });
+    expect(lamp.face?.wall).toBe("n");
+    expect(lamp.position[0]).toBeCloseTo(100 + 920 + 225);
+    // Against the west face it goes south of the sofa, not north into the north wall.
+    const west = placeFurniture([350, 2600], [450, 450], rotationFacing([1, 0]), faces, {
+      ...options,
+      others: [sofa],
+    });
+    expect(west.face?.wall).toBe("w");
+    expect(west.position[1]).toBeCloseTo(2900 - 2100 - 225);
+  });
+
+  it("in a corner, backs onto the wall its turn faces away from", () => {
+    // As near the north face as the east one: facing south (rotation 0) it backs onto the north face;
+    // turned a quarter (facing east or west), onto the east face. Space picks the wall.
+    const at: Vec2 = [3590, 2610];
+    expect(placeFurniture(at, [600, 650], 0, faces, options).face?.wall).toBe("n");
+    expect(placeFurniture(at, [600, 650], Math.PI / 2, faces, options).face?.wall).toBe("e");
+    expect(placeFurniture(at, [600, 650], -Math.PI / 2, faces, options).face?.wall).toBe("e");
+    // A face clearly nearer wins whatever the turn.
+    expect(placeFurniture([3590, 2200], [600, 650], 0, faces, options).face?.wall).toBe("e");
   });
 });
 

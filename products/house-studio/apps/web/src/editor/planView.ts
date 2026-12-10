@@ -116,6 +116,11 @@ export class PlanView implements EditorView {
     return { x: rect.left + s.x, y: rect.top + s.y };
   }
 
+  /** The plan is cut and seen from above: nothing hides a point on the active level. */
+  inSight(points: readonly ModelPoint[]): boolean[] {
+    return points.map(() => true);
+  }
+
   groundAt(clientX: number, clientY: number, elevation: number): ModelPoint | null {
     if (!this.visible) return null;
     const rect = this.host.getBoundingClientRect();

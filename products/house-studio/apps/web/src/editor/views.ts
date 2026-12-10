@@ -60,6 +60,8 @@ export interface EditorView {
   readonly visible: boolean;
   /** Where a model point appears on screen. */
   toScreen(point: ModelPoint): { x: number; y: number };
+  /** Whether each model point can be seen in the view, not hidden behind walls, roofs or furniture. */
+  inSight(points: readonly ModelPoint[]): boolean[];
   /** Where a screen point meets the horizontal plane at `elevation` (mm). */
   groundAt(clientX: number, clientY: number, elevation: number): ModelPoint | null;
   /** The entity under a screen point; `accept` can refuse it (and then nothing is picked). */
@@ -96,6 +98,10 @@ export class SceneView implements EditorView {
 
   toScreen(point: ModelPoint) {
     return this.viewport.projectToScreen(point);
+  }
+
+  inSight(points: readonly ModelPoint[]): boolean[] {
+    return this.viewport.inSight(points);
   }
 
   groundAt(clientX: number, clientY: number, elevation: number): ModelPoint | null {

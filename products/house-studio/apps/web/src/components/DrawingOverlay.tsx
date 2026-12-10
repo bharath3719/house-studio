@@ -41,6 +41,7 @@ export function DrawingOverlay({ view }: { view: EditorView }) {
   if (!overlay && !handles.length && !dims.length) return null;
 
   const rect = view.host.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null; // hidden: laid out again when shown
   // Everything here is on the active level; heights are above its floor.
   const base = editor.elevation;
   const at = (p: Vec2, z = 0): Pt => {

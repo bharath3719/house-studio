@@ -249,6 +249,8 @@ const AUTOSAVE_KEY = "autosave.json";
 const CLICK_SLOP = 4;
 /** How close (px) the pointer must be to a wall end handle to grab it. */
 const HANDLE_PX = 10;
+/** How far (mm) two pieces' heights must overlap for one to stand beside the other when placed. */
+const NEIGHBOUR_OVERLAP = 50;
 
 export interface EditorState {
   tool: ToolId;
@@ -749,6 +751,9 @@ export class Editor {
     let split = Math.ceil(risers / 2);
     if (settings.shape !== "straight" && reach !== undefined)
       split = clampSplit(Math.round((reach - settings.width) / settings.going) + 1, risers);
+    // A U turning before half way would bring its second flight back past its foot, through whatever is
+    // behind it: it turns half way at the earliest.
+    if (settings.shape === "U") split = Math.max(split, Math.ceil(risers / 2));
     const draft = (side: StairEntity["side"]) =>
       createStair({
         level: levelId,
@@ -1726,17 +1731,31 @@ export class Editor {
     rotation: number,
     free: boolean,
     p?: ToolPointer,
+    moving?: FurnitureEntity,
   ): FurniturePlacement {
     const ground = p ? this.groundAt(p.clientX, p.clientY, this.elevation) : null;
     const at: Vec2 = ground ? [ground[0], ground[1]] : point;
     const reach = Math.min(600, Math.max(80, FURNITURE_SNAP_PX * this.mmPerPixelAt(at, this.elevation)));
     const options = { reach, step: drawStep(this.units), free };
-    if (furnitureItem(item).mount === "ceiling") {
+    const catalog = furnitureItem(item);
+    if (catalog.mount === "ceiling") {
       // Room centres pull from further than wall faces: a light is usually wanted in the middle.
       const centres = this.roomInfos().map((r) => roomCentre(r.polygon, r.label));
       return placeCeilingFitting(point, rotation, centres, { ...options, reach: Math.max(600, reach * 2) });
     }
-    return placeFurniture(point, size, rotation, this.furnitureFaces(), options);
+    // Neighbours are the pieces it would stand beside: on this level, at its height (base units, not the
+    // wall units above them; not a rug), the one being moved aside.
+    const bottom = moving?.elevation ?? catalog.elevation;
+    const top = bottom + size[2];
+    const others = this.furniture().filter(
+      (f) =>
+        f.level === this.level.id &&
+        f.id !== moving?.id &&
+        furnitureItem(f.item).mount !== "ceiling" &&
+        Math.min(top, f.elevation + f.size[2]) - Math.max(bottom, f.elevation) > NEIGHBOUR_OVERLAP,
+    );
+    const faces = catalog.flat ? [] : this.furnitureFaces();
+    return placeFurniture(point, size, rotation, faces, { ...options, others });
   }
 
   /** Where a piece would go for a pointer on the active level, or null off the floor plane. */
@@ -2056,6 +2075,10 @@ export class Editor {
     const next = new Map<string, Partial<StairEntity>>();
     for (const stair of stairs) {
       const merged = { ...stair, ...patch };
+      // More or fewer risers keep an L's landing where it is (its first flight as long), and a U's at the
+      // same share of the climb, so its flights stay as matched as they were.
+      if (patch.risers !== undefined && patch.split === undefined && merged.shape === "U")
+        merged.split = Math.round((stair.split * patch.risers) / stair.risers);
       const fixed: Partial<StairEntity> = {
         ...patch,
         ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),

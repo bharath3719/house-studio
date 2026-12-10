@@ -99,6 +99,8 @@ export class Viewport {
   private readonly resizeObserver: ResizeObserver;
   /** Container size the renderer and camera were last set up for, px. */
   private size = { width: 0, height: 0 };
+  /** Whether the container was last seen with no size: hidden, as the 3D view is while only the plan shows. */
+  private collapsed = false;
   private readonly owned: { dispose(): void }[] = [];
   private readonly selectedMaterial: LineBasicMaterial;
   private readonly selectedHiddenMaterial: LineBasicMaterial;
@@ -359,6 +361,39 @@ export class Viewport {
     return null;
   }
 
+  /**
+   * Whether each model point is in sight of the camera: no shown object (helpers aside) stands between
+   * them, up to `tolerance` mm short of the point. For screen-space labels that shouldn't show through
+   * walls and roofs.
+   */
+  inSight(points: readonly ModelPoint[], tolerance = 50): boolean[] {
+    if (!points.length) return [];
+    this.scene.updateMatrixWorld();
+    const visible = [...this.objects.values()].filter((o) => o.visible);
+    const origin = this.camera.position;
+    const result = points.map((point) => {
+      const target = modelToWorld(point);
+      const direction = target.sub(origin);
+      const distance = direction.length();
+      if (distance <= tolerance / 1000) return true;
+      this.raycaster.set(origin, direction.divideScalar(distance));
+      this.raycaster.far = distance - tolerance / 1000;
+      for (const hit of this.raycaster.intersectObjects(visible, true)) {
+        if (!(hit.object as Mesh).isMesh || hit.object.userData.helper) continue;
+        let node: Object3D | null = hit.object;
+        let shown = true;
+        while (node && node.userData.entityId === undefined) {
+          shown &&= node.visible;
+          node = node.parent;
+        }
+        if (node && shown) return false;
+      }
+      return true;
+    });
+    this.raycaster.far = Infinity;
+    return result;
+  }
+
   /** Where a screen point meets the horizontal plane at `elevation` (mm). */
   pickGround(clientX: number, clientY: number, elevation = 0): ModelPoint | null {
     this.setRay(clientX, clientY);
@@ -514,7 +549,17 @@ export class Viewport {
   /** Matches the renderer and camera to the container. Cheap when nothing changed. */
   private resize(): void {
     const { clientWidth: width, clientHeight: height } = this.container;
-    if (!width || !height || (width === this.size.width && height === this.size.height)) return;
+    if (!width || !height) {
+      this.collapsed = true;
+      return;
+    }
+    // Shown again at the size it had: nothing to set up, but overlays laid out while it was hidden move.
+    const shown = this.collapsed;
+    this.collapsed = false;
+    if (width === this.size.width && height === this.size.height) {
+      if (shown) this.emitViewChange();
+      return;
+    }
     this.size = { width, height };
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;

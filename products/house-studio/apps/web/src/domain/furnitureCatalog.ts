@@ -67,6 +67,8 @@ export interface FurnitureItem {
   readonly mount: "floor" | "wall" | "ceiling";
   /** Default height of its underside above the floor, mm. */
   readonly elevation: number;
+  /** Lies flat on the floor (a rug): it never stands against a wall, keeping its turn on the grid. */
+  readonly flat?: true;
   /** Light fittings: the lamp it holds. */
   readonly light?: LightSpec;
   /** How far fittings (taps) rise above its height, mm. */
@@ -1234,6 +1236,7 @@ export const FURNITURE_CATALOG: readonly FurnitureItem[] = [
     keywords: ["carpet", "mat"],
     size: [2000, 1400, 12],
     min: [300, 300, 2],
+    flat: true,
     slots: { main: { label: "Rug", material: "fabric-grey" } },
     parts: rug,
   }),

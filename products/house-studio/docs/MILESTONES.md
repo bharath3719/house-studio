@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-09 (M2 slice 5, lighting)
+Status: Draft · Last updated: 2026-12-10 (M2 demo run; M2 done)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -8,7 +8,7 @@ Each milestone ends in a **demo**: something a real user can do end to end. **MV
 | --------- | ----------- |
 | M0        | Done        |
 | M1        | Done        |
-| M2        | In progress |
+| M2        | Done        |
 | M3 to M6  | Not started |
 
 ---
@@ -138,7 +138,7 @@ The M1 demo timed in Chrome on WebGPU, driving the real editor with mouse and ke
 
 **Next:** M2.
 
-## M2: Roofs, stairs, furnishing, materials
+## M2: Roofs, stairs, furnishing, materials ✔ (2026-12-10)
 
 - Roof generator from footprint: gable, hip, shed, flat; overhangs and pitch
 - Stairs: straight, L and U; auto openings in slabs above
@@ -362,7 +362,7 @@ That check found and fixed four things:
 
 **Not yet:**
 
-- Pieces don't snap to each other, so a kitchen run lines up only through the drawing steps; nothing stops pieces overlapping each other or walls once placed.
+- Pieces snap only beside pieces along the same wall (since the M2 demo run), not to pieces out in the room; nothing stops pieces overlapping each other or walls once placed.
 - Pieces against a wall stay put when the wall moves; they don't follow it as openings do.
 - No imported models (M3, as `Asset` entities), no licensed packs, and no per-part finishes beyond the two slots.
 - No `InstancedMesh`; shared buffers only. Draw calls in a fully furnished 3-storey house aren't measured yet.
@@ -416,6 +416,62 @@ That check found and fixed four things:
 - The place list is a built-in set of cities; there's no map or search, though any latitude, longitude and time zone can be typed.
 
 Not checked by eye: the WebGL2 fallback, Safari, Firefox, hazy and overcast skies, a wall light, a table lamp or a pendant lit at night, frame time with many lamps.
+
+### Demo run ✔ (2026-12-10)
+
+The M2 demo timed in the built-in browser on WebGPU, driving the real editor with mouse and keyboard from the M1 demo house. The house gets:
+
+- a U stair in the hall, its front door slid along the wall to make room;
+- a hip roof;
+- floor and wall finishes in nine rooms;
+- 37 pieces of furniture: a kitchen run, a dining table for four, a living room, a study, a WC, three bedrooms and a bathroom;
+- a ceiling light in all eleven rooms.
+
+Then it is seen in 3D in London's midsummer evening sun at 19:30, and at 22:00 with its 12 lamps on.
+
+- **Time:** 12.3 minutes by Claude driving the editor in a browser.
+  - About 7 of those minutes went on diagnosing and fixing what the run found, and on redoing the work it spoiled (the painting, and three pieces placed again). The driving itself took about 5 minutes.
+  - Scripted as an e2e test (`e2e/demo-m2.spec.ts`), the M2 part takes 151 actions after the M1 house, which is drawn through the same steps as the M1 demo.
+  - At 4 to 6 seconds an action, a person who knows the tools should take about 10 to 15 minutes. Not yet timed with a person.
+- **Fixed from the run** (and while scripting it):
+  - Room labels in 3D showed through walls, floors above and the roof (left as is in M1). A label now stands just under its room's ceiling and shows only while that point is in sight. Labels are laid out again when a hidden view is shown; they had stuck in the corner on switching to 3D. With every tool but select, clicks go through them; a label in the middle of the house had swallowed the roof tool's click.
+  - The slab edge showed as a grey band between storeys (left as is in M1). It now takes the finish of the wall below, so the brick runs on from storey to storey.
+  - Furniture didn't line up with pieces already along a wall, so a kitchen run had gaps and overlaps. A piece now slides against a neighbour's side within reach. It moves out of any piece it would overlap, the shorter way that keeps it on the wall face; the first try had pushed a floor lamp into the wall behind a sofa.
+  - In a corner, the pointer's last few millimetres decided which wall a piece backed onto, and the fridge turned its door into the next unit. When the two walls are about as near, the piece's turn now decides, so Space picks the wall.
+  - Rugs no longer stand against walls, which had cost them their turn.
+  - A U stair's second flight could overshoot, and its landing didn't move when the risers changed. New U stairs now turn at least half way up, and changing the risers keeps the landing in proportion.
+  - In the paint tool, the line saying what a click will paint changed height as the pointer left the view. The swatch grid jumped, so clicks landed between swatches; the line now always takes two lines.
+  - The side panel now keeps room for its scrollbar, so its contents (the furniture categories) don't rewrap as the scrollbar comes and goes.
+- **Left as is,** for later:
+  - The M1 house had no room for a stair until its front door slid along. Nothing warns that a room is too small for a stair.
+  - An inspector field keeps focus after Enter, so the next key pressed (a tool shortcut, Delete) goes to the field until Escape.
+  - In a small window the levels panel covers the plan's top-left corner, and zoom to fit doesn't allow for it.
+  - In the plan, a click on a piece standing over a wall selects the wall.
+  - A drag that starts on a wall in 3D moves the wall, even when an orbit was meant. Undo takes it back.
+  - The furnished house makes 1211 draw calls (38.9k triangles); furniture meshes aren't merged or instanced yet. Frame time wasn't measured, since the browser pane was hidden.
+
+**Verified:** 437 unit tests and 27 Playwright tests.
+
+- 4 new unit tests: sliding against a piece along the face; never overlapping one, and ignoring pieces out in the room; sliding out of a piece without leaving the face or going into the wall across it; a piece's turn picking the wall in a corner.
+- 1 new Playwright test, the M2 demo. It checks:
+  - the stair's risers, landing, riser height and pitch, and that it lies inside the hall;
+  - the void upstairs and the roof's top height;
+  - where the fridge, the cooker, the sink, the floor lamp and the rug end up, and which way they face;
+  - 48 pieces, 1 stair, 1 roof and 93 objects;
+  - the evening sun with no lamps on and no labels through the roof;
+  - 12 lamps at 22:00;
+  - everything kept over a reload.
+- The M1 demo now shares its house-drawing steps with it (`e2e/demoHouse.ts`) and still passes with 118 actions. The stairs test checks the landing following the risers.
+- Checked by eye in the built-in browser on WebGPU, dark theme:
+  - the evening and night views of the whole house;
+  - the ground floor at night with each room's label;
+  - labels hidden under the floor above and the roof;
+  - brick running on past the floor between storeys;
+  - the furnished plan.
+
+**Not verified:** a timed run by a person; the WebGL2 fallback, Safari and Firefox; frame time with the house furnished and lit.
+
+**Next:** M3.
 
 ## M3: Import v1 + exports → **MVP, private beta**
 

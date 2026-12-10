@@ -887,7 +887,7 @@ function PaintToolInspector() {
           <Swatch material={material} size={28} />
           <span>{material.name}</span>
         </div>
-        <p className="inspector__text" data-testid="paint-target">
+        <p className="inspector__text paint-target" data-testid="paint-target">
           {target
             ? `Click to paint ${target.label}.`
             : "Point at a wall face, floor, roof, stair or piece of furniture."}

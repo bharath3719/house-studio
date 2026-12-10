@@ -207,6 +207,38 @@ function flatGeometry(
   return geometry;
 }
 
+/** A slab edge standing on a wall below, and the finish it is dressed in to match that wall's outside. */
+interface SlabBand {
+  readonly a: Vec2;
+  readonly b: Vec2;
+  readonly material: string;
+}
+
+/** How far a slab edge's dressing stands proud of the slab, so the two don't flicker, mm. */
+const BAND_PROUD = 2;
+
+/**
+ * An upright strip along a slab's outer edge from `a` to `b` (a counter-clockwise outline's edge, so the
+ * outside is on its right), from `bottom` to `top`: the slab edge dressed in a wall finish. Textured like
+ * wall faces, so a pattern runs on from the wall under it.
+ */
+function bandGeometry(a: Vec2, b: Vec2, bottom: number, top: number): BufferGeometry {
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const n: Vec2 = [(b[1] - a[1]) / length, -(b[0] - a[0]) / length];
+  const p = (q: Vec2, z: number) => [q[0] + n[0] * BAND_PROUD, q[1] + n[1] * BAND_PROUD, z];
+  // Two triangles, counter-clockwise seen from outside.
+  const positions = new Float32Array(
+    [p(a, bottom), p(b, bottom), p(b, top), p(a, bottom), p(b, top), p(a, top)].flat(),
+  );
+  const normals = new Float32Array(Array.from({ length: 6 }, () => [n[0], n[1], 0]).flat());
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+  addUVs(geometry, positions, normals);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 /** A slab: its footprint extruded, less any openings cut through it. */
 function slabMeshes(
   footprint: readonly Vec2[],
@@ -875,9 +907,11 @@ export class SceneSync {
           this.finish(material),
         );
       });
+      const footprint = footprints.get(level.id) ?? [];
       this.syncLevelGroup(
         level,
-        footprints.get(level.id) ?? [],
+        footprint,
+        this.slabBands(level, levels, footprint),
         loose,
         ceilings,
         openings,
@@ -909,6 +943,7 @@ export class SceneSync {
   private syncLevelGroup(
     level: LevelEntity,
     footprints: readonly Vec2[][],
+    bands: readonly SlabBand[],
     loose: readonly RoomFace[],
     ceilings: readonly { polygon: Vec2[]; height: number; material: string }[],
     openings: readonly Vec2[][],
@@ -918,6 +953,7 @@ export class SceneSync {
       level.elevation,
       level.slabThickness,
       footprints,
+      bands,
       loose.map((f) => f.polygon),
       ceilings,
       openings,
@@ -952,6 +988,16 @@ export class SceneSync {
         slab.add(this.helperLines(new EdgesGeometry(geometry), this.edgeMaterial));
         group.add(slab);
       }
+      for (const band of bands) {
+        const top = level.elevation;
+        const dressing = new Mesh(
+          bandGeometry(band.a, band.b, top - level.slabThickness, top),
+          this.finish(band.material),
+        );
+        dressing.castShadow = true;
+        dressing.receiveShadow = true;
+        group.add(dressing);
+      }
     }
     for (const face of loose) {
       const floor = new Mesh(
@@ -975,6 +1021,37 @@ export class SceneSync {
     });
     group.visible = this.visible(level.id);
     this.viewport.requestRender();
+  }
+
+  /**
+   * The edges of a level's slab that stand on a wall of the level below, each with the finish that wall
+   * shows outside (its own, else its outer layer, as gable ends do). The slab edge is dressed in it, so
+   * brick or render runs on up past the floor instead of a band of slab showing between storeys.
+   */
+  private slabBands(
+    level: LevelEntity,
+    levels: readonly LevelEntity[],
+    footprints: readonly Vec2[][],
+  ): SlabBand[] {
+    if (!(level.slabThickness > 0) || !footprints.length) return [];
+    let below: LevelEntity | null = null;
+    for (const l of levels)
+      if (l.elevation < level.elevation && (!below || l.elevation > below.elevation)) below = l;
+    if (!below) return [];
+    const walls = this.source.walls().filter((w) => w.level === below.id);
+    const lookup = (id: string) => this.source.material(id);
+    const bands: SlabBand[] = [];
+    for (const footprint of footprints) {
+      footprint.forEach((a, edge) => {
+        const under = wallUnderEdge(footprint, edge, walls);
+        if (!under) return;
+        const material =
+          under.wall.finishes?.[under.side] ??
+          faceMaterials(under.wall, this.source.wallType(under.wall.typeId), lookup)[under.side].id;
+        bands.push({ a, b: footprint[(edge + 1) % footprint.length]!, material });
+      });
+    }
+    return bands;
   }
 
   private clearGroup(group: Group): void {
