@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-10 (M2 demo run; M2 done)
+Status: Draft · Last updated: 2026-12-11 (M3 slice 2: DXF import)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -9,7 +9,8 @@ Each milestone ends in a **demo**: something a real user can do end to end. **MV
 | M0        | Done        |
 | M1        | Done        |
 | M2        | Done        |
-| M3 to M6  | Not started |
+| M3        | In progress |
+| M4 to M6  | Not started |
 
 ---
 
@@ -482,6 +483,114 @@ Then it is seen in 3D in London's midsummer evening sun at 19:30, and at 22:00 w
 - Onboarding, sample projects, crash reporting, analytics (privacy-respecting)
 
 **Demo:** take a real floor-plan photo, trace it into a full 3D house, furnish and export in under 10 minutes.
+
+Slices, in order: 1 image and PDF underlays with calibration and tracing; 2 DXF import; 3 imported models (glTF/GLB, OBJ, FBX, STL) as furniture or reference, with user HDRI skies; 4 exports (glTF, OBJ, PNG render, PDF plan); 5 onboarding, sample projects, crash reporting and analytics; then the demo run.
+
+### Slice 1: Underlays and tracing ✔ (2026-12-10)
+
+Design in [ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md): pictures are kept beside the document as content-addressed assets, and an `Underlay` entity places one on a level.
+
+- **Project assets.** `@keystone/doc-model` gained an `AssetStore`: bytes named by their SHA-256, in an OPFS `assets/` folder behind a memory cache (memory only where the browser can't write OPFS files, with a notice). A picture is stored before the commit that uses it. Unused assets more than an hour old are deleted when a session starts. `.hsproj` files carry an `assets/<id>` entry for each one used, listed in the manifest; images are stored, not compressed again, and the container stays version 1.
+- **`Underlay` entity,** document schema v12 (v11 loads unchanged): a name, its level, its asset, the picture's size in pixels, where its centre is, mm per pixel, a rotation, an opacity, and for a PDF page the paper size of a pixel. Underlays aren't objects: they aren't counted or moved with a selection.
+- **Import** from the top bar's Import button, the Underlays panel, by dropping files on the plan or 3D (they land where dropped) or by pasting a picture.
+  - PNG, JPEG, WebP, GIF, BMP and AVIF are kept as they are; only a picture over 8192 px is shrunk.
+  - A PDF page is rendered at 300 dpi (at most 6144 px) with pdf.js (`pdfjs-dist` 6.4, loaded only for a PDF). A PDF with several pages asks which, with thumbnails. A page starts at 1:100 and a photo 15 m across.
+  - Files are told apart by their first bytes. HEIC and TIFF are refused with what to export instead; a dropped `.hsproj` opens.
+- **Calibration:** Set scale (it starts as soon as a picture is imported: click two ends of a length you know, type it), Straighten (two clicks along a line that should be level or plumb) and Move (a point on the picture, then where it belongs). Each click snaps. The **Underlay** panel has the name, opacity, width, the drawing scale (1:N, for PDF pages), the rotation, the three steps and Delete. A selected underlay drags with the select tool and nudges with the arrow keys; it's selected from the level's **Underlays** panel, never by a click in the view.
+- **Display:** in the plan over room floors and under everything else, at its opacity, inverted in the dark theme; in 3D a see-through sheet just above the floor that never gets in the way of picking. Underlays show only on the active level, and a level-bar button hides them all. A picture missing from the browser shows as an outlined box with its name.
+- **Tracing:** the wall tool snaps to the walls drawn in the picture. The marker reads "Plan corner", "Plan wall end" or "Plan wall", with the drawn thickness.
+  - The picture is reduced once to an ink map (Bradley's adaptive threshold, so uneven light doesn't matter, then a closing).
+  - Under the pointer, the band of ink there gets a centreline fitted through the middles of its cross-sections and a median thickness. Corners, T and X junctions (from either wall), free ends at door openings, and hollow walls drawn as two lines are found.
+  - Thin lines (door leaves, dimension lines, text) aren't walls.
+  - A traced corner within half a wall's thickness of a wall already drawn lands on it, so new walls join.
+- Shared packages: `@keystone/geometry` gained `rotate`; `@keystone/ui` gained import, image, ruler and move icons.
+
+**Verified:** 483 unit tests and 30 Playwright tests.
+
+- 46 new unit tests:
+  - assets: SHA-256 ids, storing, sharing, deleting and sweeping by age;
+  - underlays: placing, scaling and turning about a point, straightening, drawing scales, names, schema v12 and levels repaired;
+  - file sniffing and `.hsproj` files with assets;
+  - tracing: ink in uneven light, pinholes, centrelines, L corners, T junctions from both walls, crossings, free ends, a band at 10°, hollow walls, lone lines and marks ignored, a noisy band;
+  - trace snaps ranked against the grid and walls already drawn, and corners moved onto a wall beside them.
+- 3 new Playwright tests:
+  - A plan picture drawn in the test:
+    - imported with the Import button, its scale set from two traced corners and a typed 6 m;
+    - turned 3° by hand, then straightened by two clicks along a wall and moved by a corner onto (0, 4 m);
+    - traced with rough clicks into a 6 × 4 m room and a partition making two rooms, every wall end within 6 mm;
+    - hidden and shown again, kept over a reload, deleted from the panel and undone.
+  - A two-page PDF written by hand: the page picker, page 2 at 1:100 and 300 dpi, then 1:50 typed.
+  - A HEIC photo refused with a reason.
+- Every earlier Playwright test, both demos included, still passes.
+
+Checked by eye in the built-in browser on WebGPU, in the dark and light themes. The plan was a 1600 × 1200 px JPEG drawn to look scanned: turned 2°, unevenly lit and noisy, with door swings, windows, a dimension line, room names and furniture outlines. It was dropped on the plan, then:
+
+- Set scale from two corners and 10 m gave 10.0005 mm a pixel (10 drawn), and Straighten gave 1.975° (2° drawn).
+- The L-shaped outline traced in 7 clicks to within 3 mm of the drawing, and three partitions joined it into 4 rooms.
+- The picture came back after a reload, and showed in 3D as a sheet under the house.
+
+That check, and writing the tests, found and fixed five things:
+
+- Straighten turned the picture with the pointer before the second click, which moved the line away from the pointer. The picture now stays still until the second click, which snaps onto the drawn wall like the first.
+- A click on a wall beside where a partition ends against it found only that wall, so the partition started 48 mm off the junction. Tracing now looks along both faces for a wall ending there.
+- A traced corner a few millimetres off a wall traced earlier left the new wall unjoined, so rooms didn't split. It now lands on that wall.
+- With the picture still selected, the wall tool's panel and its type picker stayed hidden while tracing. A selected underlay now gives way to the drawing tool's panel.
+- Backspace at the start of a calibration step would have deleted the underlay; it now only steps back.
+
+**Not yet:**
+
+- The dimension tool doesn't snap to the drawing. New walls take the wall tool's type rather than the traced thickness; the marker shows it so the right type can be picked.
+- Tracing reads pixels only: no snapping to a PDF's vector linework, and no curved walls. On busy drawings (hatching, dense dimensions) snaps may find the wrong line; not yet tried on real plans.
+- Ink maps are made on the main thread, taking tens of milliseconds the first time a big scan is traced.
+- No cropping, and no per-underlay hiding or locking.
+- In 3D the picture's lines fade at grazing angles.
+- Where the browser can't write OPFS files, imported pictures last until a reload unless the project is saved to a file.
+
+Not checked by eye: a real phone photo or architect's PDF, a PDF with many pages, a scan over 8000 px, Safari, Firefox and the WebGL2 fallback.
+
+### Slice 2: DXF import ✔ (2026-12-11)
+
+Design in [ADR 0011](../../../docs/decisions/0011-dxf-drawings-as-underlays.md): a DXF is kept as an asset as it was imported, and an underlay with a `drawing` field shows it in its own units.
+
+- **`@keystone/file-io`** (new shared package, no dependencies): an ASCII DXF reader. It flattens model space into polylines per layer: lines, arcs, circles, ellipses, splines, polylines with bulges, multilines, solids, leaders, text and MTEXT, nested and arrayed block inserts, and dimensions' blocks, with objects in their own coordinate systems mapped right (mirrored arcs). It reads the file's units, its layers (colour, off, frozen) and extents that ignore strays. Paper space, hatches and meshes are left out; a binary DXF or a damaged file is refused with a reason.
+- **Drawing underlays,** document schema v13 (v12 loads unchanged): "pixels" are drawing units and the scale is mm per unit, so position, rotation, opacity, Set scale, Straighten and Move work as for pictures. `drawing` keeps the drawing point at the top-left, the hidden layers and each layer's role. DXF files are deflated inside `.hsproj` files.
+- **Import** from the Import buttons, by dropping or pasting, like pictures (files told apart by their first bytes, past any DXF comments).
+  - Units come from the file, else they're guessed from its size (a house is 2 to 400 m across); the panel's Units choice fixes a wrong guess.
+  - A drawing near its origin puts that on the plan's origin; one far away is centred in the view; one in the same coordinates as an earlier drawing lines up with it.
+  - Layers off in the file start hidden. The notice says how many layers there are, the units, and which layers Make walls will use.
+- **Display:** the plan draws the shown layers as hairlines, with the drawing's text; 3D draws the same lines just above the floor in the plan's line colour for the theme.
+- **Layers** in the Underlay panel: each can be hidden and marked Lines, Walls, Doors or Windows. Roles are guessed from layer names (AIA names such as `A-WALL`, `A-DOOR` and `A-GLAZ`, and plain words in English, German, French, Spanish, Italian, Dutch and Polish; annotation layers such as `-PATT` and `-IDEN` get none). A role chosen is remembered in the browser for layers of that name in later drawings.
+- **Exact snapping:** the wall tool snaps to the walls found in the drawing (centreline corners, ends and centrelines, labelled "Plan corner" and so on with their thickness) and to its linework ("Drawing point", "Drawing crossing", "Drawing line"). A click inside a junction takes the centreline corner; a click on a face corner takes that point.
+- **Make walls** builds the walls found on the wall layers (every shown layer if none is marked), as one undo step.
+  - Walls are found as pairs of parallel lines 50 to 600 mm apart with nothing between (stacked leaves merge), joined across gaps a door or window explains (a swing arc or door lines in the gap, glazing along it), across shared face lines and where walls cross. Ends carry to the walls they run into, giving corners, T and X junctions.
+  - Walls take the wall tool's type (a variant for each thickness), centre-justified, split where they cross, with each exterior facing away from the space it encloses. Doors and windows found become openings with the drawn width, hinge and swing.
+  - A found wall along a wall already drawn isn't made again; its doors and windows go onto that wall where they fit.
+- Also: Ctrl+Z and other shortcuts now work straight after ticking a checkbox (only Space and the arrows stay with it). Underlay frames in 3D are plain lines, since WebGPU draws no line loops (slice 1's picture frames logged an error).
+
+**Verified:** 532 unit tests and 32 Playwright tests.
+
+- 49 new unit tests:
+  - the DXF reader: sniffing, text encodings, units, layers, CRLF, bulges, polylines, mirrored arcs, ellipses and splines, nested inserts turned and scaled, arrays, self-inserting and missing blocks, dimensions, paper space, hatches and invisible objects, text and MTEXT, multilines, strays, the size limit and damaged files;
+  - finding walls: a room, shared corners, T junctions, crossings, a door with its hinge and swing, a window's glazing, a double door, an arc that isn't a door, an empty gap, cavity and plastered walls, lone, far, thin and jamb lines ignored, a turned plan, split face lines; the linework index;
+  - drawing underlays: drawing to plan and back, scale limits, units known and guessed, placement near and far from the origin and lined up with an earlier drawing; layer roles guessed and remembered;
+  - drawing snaps: centreline corners, face corners, centrelines, points and lines; DXF sniffing; a drawing underlay in an `.hsproj` file.
+- 2 new Playwright tests:
+  - A DXF written in the test (walls with a door and a window, a table, a note on a layer that's off): placed in millimetres on its own coordinates, layers listed with roles guessed and the note hidden, a layer hidden and undone, the wall tool snapping to a drawing point and to centreline corners exactly. Make walls then adds three walls and the window and puts the door on the wall already drawn, with the drawn hinge and swing and exteriors facing out; one undo step, redone, and kept over a reload.
+  - A binary DXF refused with a reason.
+- Every earlier Playwright test, both demos included, still passes.
+
+Checked by eye in the built-in browser on WebGPU, in the dark and light themes, with an L-shaped ground floor written in the browser: 300 mm outer walls with cleaned-up T junctions, two 100 mm partitions, three doors with swings, three windows, a sofa and a bed as blocks (one turned), dimensions, room names, a hatch and an MTEXT title. Dropped on the plan, it was read in millimetres with six layers and roles guessed for walls, doors and windows. Make walls built 8 walls exactly on the drawn centrelines, 3 doors with the drawn hinges and swings, 3 windows and 3 rooms, every exterior facing out, and it all came back after a reload. That check found and fixed two things: the drawing's lines didn't show in 3D in the dark theme (drawn in a dark ink colour), and the frame logged a WebGPU error.
+
+**Not yet:**
+
+- Blocks stay linework: furniture blocks don't become furniture (imported models come in slice 3).
+- Walls drawn as one closed polygon per wall with hatching, curved walls, and walls with only one face drawn aren't found; trace those by hand.
+- Openings take the default door, double door and window types, sill and height; windows don't read their sill from the drawing.
+- Parsing runs on the main thread: a big drawing (tens of megabytes) pauses the editor while it's read.
+- No binary DXF and no DWG (PRD Q4).
+- The dimension tool doesn't snap to drawings yet.
+
+Not checked by eye: a real architect's DXF, a drawing in feet and inches, survey coordinates far from the origin, Safari, Firefox and the WebGL2 fallback.
 
 ## M4: Import v2, automatic recognition (the differentiator)
 

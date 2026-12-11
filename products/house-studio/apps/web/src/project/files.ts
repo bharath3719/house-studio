@@ -86,3 +86,13 @@ export async function openFile(): Promise<OpenedFile | null> {
   });
   return file ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), handle: null } : null;
 }
+
+/** Asks the user for files of the `accept` kinds (an input's accept list). Resolves empty if they cancel. */
+export function chooseFiles(accept: string, multiple = true): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = Object.assign(document.createElement("input"), { type: "file", accept, multiple });
+    input.addEventListener("change", () => resolve([...(input.files ?? [])]), { once: true });
+    input.addEventListener("cancel", () => resolve([]), { once: true });
+    input.click();
+  });
+}

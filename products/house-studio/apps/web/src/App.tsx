@@ -1,6 +1,7 @@
 import { AppShell } from "@keystone/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Inspector } from "./components/Inspector";
+import { PagePicker } from "./components/PagePicker";
 import { PlanCanvas } from "./components/PlanCanvas";
 import { StatusLine } from "./components/StatusLine";
 import { ToolRail } from "./components/ToolRail";
@@ -8,6 +9,7 @@ import { Brand, TopBar } from "./components/TopBar";
 import { ViewOverlays, ViewportOverlays } from "./components/ViewportOverlays";
 import { EditorContext } from "./editor/context";
 import { Editor } from "./editor/Editor";
+import { isUnderlay } from "./domain/schema";
 import { loadViewMode, type ViewMode } from "./editor/views";
 
 const noSubscription = () => () => {};
@@ -96,6 +98,7 @@ export function App() {
         side={editor ? <Inspector /> : null}
         status={editor ? <StatusLine /> : null}
       />
+      {editor ? <PagePicker /> : null}
     </EditorContext.Provider>
   );
 }
@@ -105,7 +108,7 @@ export function App() {
  * 3D view (`toScreen`) or the plan (`toPlan`), so a test can point at a known spot on a wall, and
  * the ids of the materials the selected objects’ 3D meshes show (`selectedMeshMaterials`), and how the
  * 3D view is lit (`lighting`: sun or studio, exposure, the sun's strength and position in degrees, and how
- * many lamps shine). It exposes no way to change the document.
+ * many lamps shine), and copies of the walls, openings and underlays. It exposes no way to change the document.
  */
 function exposeTestHook(editor: Editor) {
   (window as unknown as { houseStudioTest?: unknown }).houseStudioTest = {
@@ -131,5 +134,40 @@ function exposeTestHook(editor: Editor) {
         lamps,
       };
     },
+    walls: () =>
+      editor.walls().map((w) => ({
+        id: w.id,
+        start: w.start,
+        end: w.end,
+        thickness: w.thickness,
+        level: w.level,
+        flipped: w.flipped,
+      })),
+    underlays: () =>
+      editor.store
+        .all()
+        .filter(isUnderlay)
+        .map(({ name, level, position, scale, rotation, opacity, pixels, paper, drawing }) => ({
+          name,
+          level,
+          position,
+          scale,
+          rotation,
+          opacity,
+          pixels,
+          paper: paper ?? null,
+          drawing: drawing
+            ? { origin: drawing.origin, hidden: [...drawing.hidden], roles: { ...drawing.roles } }
+            : null,
+        })),
+    openings: () =>
+      editor.openings().map(({ host, typeId, offset, width, hinge, side }) => ({
+        host,
+        typeId,
+        offset,
+        width,
+        hinge,
+        side,
+      })),
   };
 }

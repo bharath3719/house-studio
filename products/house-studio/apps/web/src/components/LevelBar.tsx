@@ -5,7 +5,8 @@ import { formatLength } from "../units";
 
 /**
  * The levels, top one first: click one to work on it (levels above it are hidden so you can see
- * in), add a level on top, show every level at once, or hide roofs. PgUp and PgDn step between levels too.
+ * in), add a level on top, show every level at once, hide roofs, or hide the level's underlays. PgUp and PgDn
+ * step between levels too.
  */
 export function LevelBar() {
   const editor = useEditor();
@@ -61,6 +62,19 @@ export function LevelBar() {
       >
         <Icon name="roof" size={16} />
       </button>
+      {editor.underlays().length ? (
+        <button
+          type="button"
+          className="level-bar__button level-bar__button--icon"
+          aria-pressed={state.showUnderlays}
+          title={state.showUnderlays ? "Hide the underlays" : "Show the underlays"}
+          aria-label="Show underlays"
+          data-testid="show-underlays"
+          onClick={() => editor.toggleUnderlays()}
+        >
+          <Icon name="image" size={16} />
+        </button>
+      ) : null}
     </div>
   );
 }

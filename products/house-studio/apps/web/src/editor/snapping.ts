@@ -15,9 +15,9 @@ import type { WallEntity } from "../domain/schema";
 import { snap } from "../units";
 
 /** Screen distances (CSS px) within which each kind of snap engages. */
-export const SNAP_PX = { endpoint: 12, midpoint: 10, onWall: 10, align: 8, angle: 10 } as const;
+export const SNAP_PX = { endpoint: 12, midpoint: 10, onWall: 10, align: 8, angle: 10, trace: 12 } as const;
 
-export type SnapKind = "endpoint" | "midpoint" | "onWall" | "aligned" | "angle" | "grid" | "free";
+export type SnapKind = "endpoint" | "midpoint" | "onWall" | "aligned" | "angle" | "trace" | "grid" | "free";
 
 export interface ScreenPoint {
   x: number;
@@ -27,9 +27,37 @@ export interface ScreenPoint {
 export interface SnapGuide {
   from: Vec2;
   to: Vec2;
-  /** `ray`: the locked drawing direction. `align`: lined up with another point. */
-  kind: "ray" | "align";
+  /** `ray`: the locked drawing direction. `align`: lined up with another point. `trace`: a wall drawn in an underlay. */
+  kind: "ray" | "align" | "trace";
 }
+
+/**
+ * A wall found in an underlay near a point (ADR 0010), or a point on a CAD drawing's own linework
+ * (ADR 0011), in plan mm.
+ */
+export interface TraceSnap {
+  /**
+   * Where to snap: where the wall meets another, its end, or the nearest point on its centreline; or, on a
+   * drawing's linework, a vertex, a crossing of two lines, or the nearest point on a line.
+   */
+  point: Vec2;
+  kind: "corner" | "end" | "centre" | "point" | "crossing" | "line";
+  /** The wall's centreline end to end, or the line the point is on. */
+  line: readonly [Vec2, Vec2];
+  /** A wall's thickness face to face, mm; none for linework. */
+  thickness?: number;
+  /** For a corner or crossing, the other wall or line. */
+  other?: readonly [Vec2, Vec2];
+}
+
+const TRACE_LABELS: Record<TraceSnap["kind"], string> = {
+  corner: "Plan corner",
+  end: "Plan wall end",
+  centre: "Plan wall",
+  point: "Drawing point",
+  crossing: "Drawing crossing",
+  line: "Drawing line",
+};
 
 export interface SnapResult {
   point: Vec2;
@@ -44,6 +72,8 @@ export interface SnapResult {
   z: number;
   /** For a point on a wall: the nearer end of the wall, which the point is a whole number of steps from. */
   from?: Vec2;
+  /** For a point traced from an underlay: the thickness of the wall drawn there, mm. */
+  thickness?: number;
 }
 
 export interface SnapInput {
@@ -65,6 +95,8 @@ export interface SnapInput {
   constrain?: boolean;
   /** Alt: no snapping at all. */
   free?: boolean;
+  /** Walls drawn in underlays near a plan point, within a radius (mm), if tracing. */
+  trace?: (point: Vec2, radius: number) => TraceSnap | null;
 }
 
 const AXIS_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315].map((d) => (d * Math.PI) / 180);
@@ -83,7 +115,8 @@ const screenDistance = (a: ScreenPoint, b: ScreenPoint) => Math.hypot(a.x - b.x,
  * Picks where a drawing point should land, CAD-style. In priority order:
  * existing endpoints → midpoints → the locked direction meeting a wall or an alignment line →
  * a point on a wall → the locked direction (0/45/90°…, or 15° steps with Shift) with the length
- * on the step → alignment with existing points → the grid.
+ * on the step → alignment with existing points → the grid. When tracing, walls drawn in an underlay
+ * join in: their corners and ends after endpoints, their centrelines with points on walls.
  *
  * Distances are judged in screen pixels so snapping feels the same at every zoom. Wall points are
  * tested at their base and top, so hovering the top corner of a wall in 3D finds it too.
@@ -152,6 +185,54 @@ export function snapPoint(input: SnapInput): SnapResult | null {
       const px = screenDistance(toScreen(p, 0), cursor);
       if (px <= SNAP_PX.endpoint)
         offer({ point: p, kind: "endpoint", label: "Endpoint", guides: [], priority: 0, px });
+    }
+  }
+
+  const traced = input.trace ? traceNear(input, ground) : null;
+  if (traced) {
+    const guides: SnapGuide[] = [{ from: traced.line[0], to: traced.line[1], kind: "trace" }];
+    if (traced.other) guides.push({ from: traced.other[0], to: traced.other[1], kind: "trace" });
+    const label = TRACE_LABELS[traced.kind];
+    const { thickness } = traced;
+    const along = traced.kind === "centre" || traced.kind === "line";
+    if (!constrain && !along) {
+      // Linework points are exact: only traced walls are nudged onto walls already drawn.
+      const point = thickness !== undefined ? ontoWalls(traced.point, walls, thickness / 2) : traced.point;
+      offer({
+        point,
+        kind: "trace",
+        label,
+        guides,
+        priority: 1,
+        ...(thickness !== undefined ? { thickness } : {}),
+      });
+    } else if (!constrain) {
+      offer({
+        point: traced.point,
+        kind: "trace",
+        label,
+        guides,
+        priority: 4,
+        ...(thickness !== undefined ? { thickness } : {}),
+      });
+    }
+    // The locked direction meeting the traced wall's centreline.
+    if (anchor && ray) {
+      const [a, b] = traced.line;
+      const hit = intersectLines(anchor, ray.dir, a, sub(b, a));
+      if (hit && hit.s > 0) {
+        const px = screenDistance(toScreen(hit.point, 0), cursor);
+        if (px <= SNAP_PX.trace)
+          offer({
+            point: hit.point,
+            kind: "trace",
+            label: TRACE_LABELS[thickness !== undefined ? "centre" : "line"],
+            guides: [...guides, { from: anchor, to: hit.point, kind: "ray" }],
+            priority: 2,
+            px,
+            ...(thickness !== undefined ? { thickness } : {}),
+          });
+      }
     }
   }
 
@@ -248,8 +329,46 @@ export function snapPoint(input: SnapInput): SnapResult | null {
 
   if (!candidates.length) return null;
   candidates.sort((a, b) => a.priority - b.priority || a.px - b.px);
-  const { point, kind, label, guides, z, from } = candidates[0]!;
-  return from ? { point, kind, label, guides, z, from } : { point, kind, label, guides, z };
+  const { point, kind, label, guides, z, from, thickness } = candidates[0]!;
+  return {
+    point,
+    kind,
+    label,
+    guides,
+    z,
+    ...(from ? { from } : {}),
+    ...(thickness !== undefined ? { thickness } : {}),
+  };
+}
+
+/**
+ * A traced corner or end moved onto the nearest wall already drawn within `reach` mm (half the traced
+ * thickness): a drawing's walls are never quite where earlier traced walls put them, and a new wall
+ * only joins one it ends on exactly.
+ */
+function ontoWalls(point: Vec2, walls: readonly WallEntity[], reach: number): Vec2 {
+  let best: { point: Vec2; distance: number } | null = null;
+  for (const w of walls) {
+    const hit = closestPointOnSegment(point, w.start, w.end);
+    if (hit.distance <= reach && (!best || hit.distance < best.distance)) best = hit;
+  }
+  return best ? best.point : point;
+}
+
+/** The underlay wall near the pointer, looked for within {@link SNAP_PX.trace} screen pixels of it. */
+function traceNear(input: SnapInput, ground: Vec2): TraceSnap | null {
+  const here = input.toScreen(ground, 0);
+  const across = Math.hypot(
+    input.toScreen([ground[0] + 1000, ground[1]], 0).x - here.x,
+    input.toScreen([ground[0] + 1000, ground[1]], 0).y - here.y,
+  );
+  const up = Math.hypot(
+    input.toScreen([ground[0], ground[1] + 1000], 0).x - here.x,
+    input.toScreen([ground[0], ground[1] + 1000], 0).y - here.y,
+  );
+  const pxPerMm = Math.max(across, up) / 1000;
+  if (!(pxPerMm > 0)) return null;
+  return input.trace!(ground, SNAP_PX.trace / pxPerMm);
 }
 
 /**

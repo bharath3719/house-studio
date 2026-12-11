@@ -18,6 +18,8 @@ catalog:
   eslint-plugin-react-hooks: ^7.1.1
   fflate: ^0.8.3
   globals: ^17.0.0
+  # Renders PDF pages to images for underlays (ADR 0010).
+  pdfjs-dist: ~6.4.299
   prettier: ^3.10.1
   react: ^19.3.1
   react-dom: ^19.3.1

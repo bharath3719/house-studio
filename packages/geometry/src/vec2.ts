@@ -19,6 +19,12 @@ export const lerp = (a: Vec2, b: Vec2, t: number): Vec2 => [
 /** The vector rotated 90° counter-clockwise: the left-hand normal of a direction. */
 export const perp = (v: Vec2): Vec2 => [-v[1], v[0]];
 export const negate = (v: Vec2): Vec2 => [-v[0], -v[1]];
+/** The vector turned `radians` counter-clockwise. */
+export function rotate(v: Vec2, radians: number): Vec2 {
+  const c = Math.cos(radians);
+  const s = Math.sin(radians);
+  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c];
+}
 
 /** Unit vector in the same direction, or [0, 0] for a zero vector. */
 export function normalize(v: Vec2): Vec2 {

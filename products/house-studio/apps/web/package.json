@@ -14,9 +14,11 @@
   "dependencies": {
     "@keystone/doc-model": "workspace:*",
     "@keystone/engine-3d": "workspace:*",
+    "@keystone/file-io": "workspace:*",
     "@keystone/geometry": "workspace:*",
     "@keystone/ui": "workspace:*",
     "fflate": "catalog:",
+    "pdfjs-dist": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "three": "catalog:"

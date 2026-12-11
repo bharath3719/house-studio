@@ -1,18 +1,18 @@
 # Shared packages
 
 Libraries shared across products, published inside the monorepo as `@keystone/<name>`.
-`doc-model`, `engine-3d` and `ui` exist (M0); `geometry` arrived with M1. The rest are planned and arrive with the milestone that first needs them.
+`doc-model`, `engine-3d` and `ui` exist (M0); `geometry` arrived with M1 and `file-io` (DXF) with M3. The rest are planned and arrive with the milestone that first needs them.
 Code starts inside a product and moves here as soon as a second product needs it, or when it is clearly product-agnostic from day one.
 
-| Package               | Purpose                                                                                         | First consumer                    |
-| --------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------- |
-| `@keystone/ui`        | Design system: tokens, components, panels, toolbars, dialogs, theming                           | house-studio                      |
-| `@keystone/engine-3d` | Three.js scene management, camera rigs, lighting (sun, sky, lamps), selection, picking, render  | house-studio                      |
-| `@keystone/geometry`  | 2D/3D geometry: polygons, offsets, booleans, extrusions, triangulation, snapping math           | house-studio                      |
-| `@keystone/file-io`   | Importer/exporter registry, format sniffing, worker-based parsers (glTF, OBJ, DXF, IFC, PDF…)   | house-studio                      |
-| `@keystone/doc-model` | Document store, command pattern, undo/redo, commit hooks, change events, CRDT-ready data layout | house-studio                      |
-| `@keystone/auth`      | Accounts, sessions, org/team model                                                              | first product with cloud features |
-| `@keystone/config`    | Shared TS, ESLint, Prettier, Vitest configs                                                     | all                               |
+| Package               | Purpose                                                                                                                               | First consumer                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `@keystone/ui`        | Design system: tokens, components, panels, toolbars, dialogs, theming                                                                 | house-studio                      |
+| `@keystone/engine-3d` | Three.js scene management, camera rigs, lighting (sun, sky, lamps), selection, picking, render                                        | house-studio                      |
+| `@keystone/geometry`  | 2D/3D geometry: polygons, offsets, booleans, extrusions, triangulation, snapping math                                                 | house-studio                      |
+| `@keystone/file-io`   | File readers: ASCII DXF today; later an importer/exporter registry and worker-based parsers (glTF, OBJ, IFC…)                         | house-studio                      |
+| `@keystone/doc-model` | Document store, command pattern, undo/redo, commit hooks, change events, CRDT-ready data layout; content-addressed asset store (OPFS) | house-studio                      |
+| `@keystone/auth`      | Accounts, sessions, org/team model                                                                                                    | first product with cloud features |
+| `@keystone/config`    | Shared TS, ESLint, Prettier, Vitest configs                                                                                           | all                               |
 
 ## Rules
 

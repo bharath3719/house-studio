@@ -1,11 +1,14 @@
 import {
+  bestAssetStore,
   bestAvailableStorage,
+  collectAssets,
   createId,
   DocStore,
   DocumentFormatError,
   parseDocument,
   serialize,
   startAutosave,
+  type AssetStore,
   type Autosave,
   type ChangeEvent,
   type CommitOptions,
@@ -25,11 +28,13 @@ import {
 import {
   add,
   containsPoint,
+  distance,
   dot,
   fromAngle,
   intersectPolygons,
   regionArea,
   scale,
+  sub,
   type Vec2,
 } from "@keystone/geometry";
 import {
@@ -100,7 +105,14 @@ import {
   type FinishTarget,
   type MaterialUsage,
 } from "../domain/materials";
-import { DEFAULT_OPENING_TYPE, openingType, type OpeningCategory } from "../domain/openingTypes";
+import {
+  DEFAULT_OPENING_TYPE,
+  openingNamePrefix,
+  openingType,
+  type OpeningCategory,
+} from "../domain/openingTypes";
+import { layerRoles, loadRememberedRoles, rememberRole } from "../domain/drawingLayers";
+import type { FoundOpening } from "../domain/linework";
 import { buildPlanDrawing, EMPTY_PLAN, PLAN_CUT_HEIGHT, type PlanDrawing } from "../domain/planDrawing";
 import {
   arrangeRoof,
@@ -124,10 +136,14 @@ import {
 import {
   createFurniture,
   createLevel,
+  createOpening,
+  createWall,
   createProject,
   createRoof,
   createStair,
+  createUnderlay,
   createWallType,
+  DRAWING_OPACITY,
   GROUND_LEVEL_ID,
   HOUSE_SCHEMA,
   isBlock,
@@ -142,6 +158,7 @@ import {
   isRoom,
   isSelectable,
   isStair,
+  isUnderlay,
   isWall,
   isWallType,
   MAX_STAIR_RISERS,
@@ -168,6 +185,7 @@ import {
   type FurnitureEntity,
   type FurnitureLight,
   type HouseEntity,
+  type LayerRole,
   type LevelEntity,
   type LightingSettings,
   type MaterialEntity,
@@ -179,11 +197,30 @@ import {
   type SiteSettings,
   type StairEntity,
   type StairShape,
+  type UnderlayEntity,
   type Vec3,
   type WallEntity,
   type WallSide,
   type WallTypeEntity,
 } from "../domain/schema";
+import {
+  drawingPlacement,
+  guessDrawingUnits,
+  isDrawingUnderlay,
+  localToPlan,
+  planToLocal,
+  planToUnderlay,
+  scaledAbout,
+  scaleLimits,
+  scaleForDrawing,
+  startScale,
+  straighteningTurn,
+  turnedAbout,
+  underlayAssets,
+  underlayContains,
+  underlayCorners,
+  underlayToPlan,
+} from "../domain/underlays";
 import {
   DEFAULT_WALL_TYPE_ID,
   genericTypeFor,
@@ -195,6 +232,7 @@ import {
   wallTypeThickness,
 } from "../domain/wallTypes";
 import {
+  crossingsAlong,
   planEndpointMove,
   planWallMove,
   solveWallGraph,
@@ -204,16 +242,24 @@ import {
   type WallLine,
 } from "../domain/walls";
 import { Signal } from "../lib/signal";
-import { openFile, saveFile } from "../project/files";
+import { chooseFiles, openFile, saveFile } from "../project/files";
 import { decodeProject, encodeProject, projectFileName } from "../project/hsproj";
-import { drawStep, type UnitSystem } from "../units";
+import { readDrawing, type DrawingImport } from "../project/importDrawing";
+import { ImportError, readPicture, type PagePick, type Picture } from "../project/importPicture";
+import { sniff, SNIFF_BYTES } from "../project/sniff";
+import { drawStep, formatLength, type UnitSystem } from "../units";
 import { hitsDimension, layoutDimension } from "./dimensionLayout";
 import { dimensionTargets, type DimensionTargets } from "./dimensionSnap";
 import { centreForGap, gapDims, hostContext } from "./openingPlacement";
 import type { DimOverlay, DrawOverlay } from "./overlay";
 import { PlanView } from "./planView";
 import { SceneSync, type RoofInfo, type RoomInfo, type StairInfo } from "./sceneSync";
-import { snapPoint, type SnapResult } from "./snapping";
+import { snapPoint, type SnapResult, type TraceSnap } from "./snapping";
+import { traceLinework } from "./drawingTrace";
+import { traceAt } from "./trace";
+import { UnderlayDrawings } from "./underlayDrawings";
+import { UnderlayImages } from "./underlayImages";
+import { UnderlayScene } from "./underlayScene";
 import {
   BlockTool,
   DimensionTool,
@@ -224,6 +270,7 @@ import {
   RoofTool,
   SelectTool,
   StairTool,
+  UnderlayTool,
   WallTool,
   type FurnitureToolSettings,
   type OpeningToolSettings,
@@ -232,6 +279,7 @@ import {
   type Tool,
   type ToolId,
   type ToolPointer,
+  type UnderlayStep,
   type WallToolSettings,
 } from "./tools";
 import {
@@ -245,6 +293,15 @@ import {
 } from "./views";
 
 const AUTOSAVE_KEY = "autosave.json";
+/** Unused assets younger than this survive a new session, so another tab's fresh import isn't lost. */
+const ASSET_GRACE_MS = 3_600_000;
+/** Walls traced from an underlay are at least this thick (thinner ink is a line), mm. */
+const TRACE_MIN_THICKNESS = 50;
+/** …and at most this thick: two lines further apart aren't one hollow wall, mm. */
+const TRACE_MAX_THICKNESS = 700;
+/** What the Import button offers: pictures a browser can show, PDFs and DXF drawings. */
+const IMPORT_ACCEPT =
+  "image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,application/pdf,.pdf,.dxf,image/vnd.dxf,application/dxf";
 /** Pointer travel (px) below which a press counts as a click, not a drag. */
 const CLICK_SLOP = 4;
 /** How close (px) the pointer must be to a wall end handle to grab it. */
@@ -273,6 +330,8 @@ export interface EditorState {
   showRoofs: boolean;
   /** The 3D view shows the site's sun, sky and lamps rather than the studio light (ADR 0009). */
   sunlight: boolean;
+  /** Underlays on the active level are shown (ADR 0010). */
+  showUnderlays: boolean;
 }
 
 export interface Notice {
@@ -327,12 +386,21 @@ const toPointer = (e: PointerEvent): ToolPointer => ({
   alt: e.altKey,
 });
 
-const isEditable = (target: EventTarget | null) =>
+/**
+ * Whether a key belongs to the element it was typed in rather than to the editor. A checkbox or radio
+ * button keeps only the keys that work it (Space and the arrows), so shortcuts like undo still work after
+ * a click on one, as they do after a click on a button.
+ */
+const isEditable = (target: EventTarget | null, key?: string) =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
-    target.tagName === "INPUT" ||
     target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT");
+    target.tagName === "SELECT" ||
+    (target instanceof HTMLInputElement &&
+      (!(target.type === "checkbox" || target.type === "radio") ||
+        key === undefined ||
+        key === " " ||
+        key.startsWith("Arrow"))));
 
 const cssVar = (name: string, fallback: string) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -345,6 +413,13 @@ const gridColors = () => ({
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** The box around some points. */
+function boundsOf(points: readonly Vec2[]): { min: Vec2; max: Vec2 } {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return { min: [Math.min(...xs), Math.min(...ys)], max: [Math.max(...xs), Math.max(...ys)] };
+}
+
 /** "door", "window" or "opening" for a set of openings. */
 function openingNoun(openings: readonly OpeningEntity[]): string {
   const categories = new Set(openings.map((o) => openingType(o.typeId).category));
@@ -352,7 +427,9 @@ function openingNoun(openings: readonly OpeningEntity[]): string {
 }
 
 /** What to call a set of elements in an undo label: "wall", "door", "object"… */
-function elementNoun(elements: readonly (ElementEntity | DimensionEntity)[]): string {
+function elementNoun(elements: readonly (ElementEntity | DimensionEntity | UnderlayEntity)[]): string {
+  if (elements.every(isUnderlay)) return "underlay";
+  if (elements.some(isUnderlay)) return "item";
   if (elements.every(isDimension)) return "dimension";
   if (elements.some(isDimension)) return "object";
   if (elements.every(isWall)) return "wall";
@@ -411,6 +488,14 @@ export class Editor {
   readonly paintTarget = new Signal<PaintTarget | null>(null);
   readonly backend: RenderBackend;
   readonly storageName: string;
+  /** Underlay pictures, loaded from the asset store (ADR 0010). */
+  readonly images: UnderlayImages;
+  /** Underlay CAD drawings, loaded from the asset store and parsed (ADR 0011). */
+  readonly drawings: UnderlayDrawings;
+  /** A PDF waiting for one of its pages to be picked, for the page dialog. */
+  readonly pagePick = new Signal<PagePick | null>(null);
+  /** Files are being read for import. */
+  readonly importing = new Signal<boolean>(false);
 
   private readonly tools: {
     select: SelectTool;
@@ -423,6 +508,7 @@ export class Editor {
     stair: StairTool;
     paint: PaintTool;
     furniture: FurnitureTool;
+    underlay: UnderlayTool;
   };
   private tool: Tool;
   /** The view the pointer is in (or was last in): where tools take their input from. */
@@ -439,10 +525,13 @@ export class Editor {
   private activeLevel = GROUND_LEVEL_ID;
   private showAllLevels = false;
   private showRoofs = true;
+  private showUnderlays = true;
+  private warnedAssetMemory = false;
   private sunlight = loadSunlight();
   private autosave: Autosave | null = null;
   private fileHandle: FileSystemFileHandle | null = null;
   private readonly sync: SceneSync;
+  private readonly underlayScene: UnderlayScene;
   private readonly disposers: (() => void)[] = [];
   private pointer: PointerSession | null = null;
   private pendingMove: PointerEvent | null = null;
@@ -455,7 +544,7 @@ export class Editor {
   /** Creates the editor with its 3D viewport in `sceneHost` and its plan view in `planHost`. */
   static async create(sceneHost: HTMLElement, planHost: HTMLElement): Promise<Editor> {
     const viewport = await Viewport.create(sceneHost, gridColors());
-    const editor = new Editor(viewport, planHost, bestAvailableStorage("house-studio:"));
+    const editor = new Editor(viewport, planHost, bestAvailableStorage("house-studio:"), bestAssetStore());
     await editor.restore();
     return editor;
   }
@@ -464,6 +553,8 @@ export class Editor {
     readonly viewport: Viewport,
     planHost: HTMLElement,
     private readonly storage: KeyValueStorage,
+    /** Imported files the document refers to, such as underlay pictures (ADR 0010). */
+    readonly assets: AssetStore,
   ) {
     this.backend = viewport.backend;
     this.storageName = storage.name;
@@ -493,8 +584,28 @@ export class Editor {
       stair: new StairTool(this),
       paint: new PaintTool(this),
       furniture: new FurnitureTool(this),
+      underlay: new UnderlayTool(this),
     };
     this.tool = this.tools.select;
+    this.images = new UnderlayImages(assets);
+    this.drawings = new UnderlayDrawings(assets);
+    this.underlayScene = new UnderlayScene(
+      viewport,
+      this.images,
+      this.drawings,
+      {
+        underlays: () => this.store.ofKind("Underlay"),
+        shown: (u) => this.showUnderlays && u.level === this.activeLevel,
+        elevation: (id) => {
+          const level = this.store.get(id);
+          return isLevel(level) ? level.elevation : 0;
+        },
+      },
+      cssVar("--plan-thin", "#8a93a3"),
+    );
+    // A picture that finishes loading shows in 3D (the plan subscribes itself).
+    this.disposers.push(this.images.version.subscribe(() => this.underlayScene.sync()));
+    this.disposers.push(this.drawings.version.subscribe(() => this.underlayScene.sync()));
     this.state = new Signal(this.buildState());
     this.disposers.push(this.store.subscribe((event) => this.onDocChange(event)));
     // Wall types first: rooms and dimensions follow the walls' final thicknesses.
@@ -511,6 +622,18 @@ export class Editor {
     this.attachInput(this.planView);
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
+    // A picture pasted from the clipboard (a screenshot of a plan) becomes an underlay.
+    const onPaste = (e: ClipboardEvent) => {
+      if (isEditable(e.target)) return;
+      const files = [...(e.clipboardData?.files ?? [])];
+      if (!files.length) return;
+      e.preventDefault();
+      void this.importFiles(
+        files.map((f) => (f.name ? f : new File([f], "Pasted picture.png", { type: f.type }))),
+      );
+    };
+    window.addEventListener("paste", onPaste);
+    this.disposers.push(() => window.removeEventListener("paste", onPaste));
     // A key let go while another window has focus never reports its keyup.
     const stopMoving = () => this.heldMoves.clear();
     window.addEventListener("blur", stopMoving);
@@ -674,6 +797,16 @@ export class Editor {
 
   stairs(): StairEntity[] {
     return this.store.ofKind("Stair");
+  }
+
+  /** Underlays on a level (the active one by default), in the order they were imported. */
+  underlays(levelId = this.level.id): UnderlayEntity[] {
+    return this.store.ofKind("Underlay").filter((u) => u.level === levelId);
+  }
+
+  /** The underlays the views show now: the active level's, unless underlays are hidden. */
+  shownUnderlays(): UnderlayEntity[] {
+    return this.showUnderlays ? this.underlays() : [];
   }
 
   /** Dimensions on a level (the active one by default). */
@@ -971,6 +1104,10 @@ export class Editor {
     return this.selection.map((id) => this.store.get(id)).filter(isFurniture);
   }
 
+  selectedUnderlays(): UnderlayEntity[] {
+    return this.selection.map((id) => this.store.get(id)).filter(isUnderlay);
+  }
+
   selectedDimensions(): DimensionEntity[] {
     return this.selection.map((id) => this.store.get(id)).filter(isDimension);
   }
@@ -1020,6 +1157,11 @@ export class Editor {
     this.setCursor(this.tool.cursor, true);
     this.setHover(null);
     if (this.lastHover) this.tool.onHover?.(this.lastHover);
+    this.refresh();
+  }
+
+  /** Tells the views that the active tool changed its state (its hint, what it's doing). */
+  refreshTool(): void {
     this.refresh();
   }
 
@@ -1108,11 +1250,18 @@ export class Editor {
    */
   snapAt(
     p: ToolPointer,
-    options: { walls: readonly WallEntity[]; points?: readonly Vec2[]; anchor?: Vec2 | null },
+    options: {
+      walls: readonly WallEntity[];
+      points?: readonly Vec2[];
+      anchor?: Vec2 | null;
+      /** Snap to walls drawn in the shown underlays too (ADR 0010). */
+      trace?: boolean;
+    },
   ): SnapResult | null {
     const view = this.view;
     const base = this.elevation;
-    return snapPoint({
+    const traceable = options.trace && this.shownUnderlays().length > 0;
+    const result = snapPoint({
       cursor: { x: p.clientX, y: p.clientY },
       cursorAt: (z) => {
         const g = view.groundAt(p.clientX, p.clientY, base + z);
@@ -1125,7 +1274,57 @@ export class Editor {
       step: drawStep(this.units),
       constrain: p.shift,
       free: p.alt,
+      ...(traceable ? { trace: (point: Vec2, radius: number) => this.traceUnderlays(point, radius) } : {}),
     });
+    if (result?.kind === "trace" && result.thickness !== undefined && result.label)
+      return { ...result, label: `${result.label} · ${formatLength(result.thickness, this.units)}` };
+    return result;
+  }
+
+  /**
+   * The wall drawn in a shown underlay near a plan point, within `radius` mm: its centreline, thickness,
+   * and where the point snaps (a corner, an end or onto the centreline). The newest underlay under the
+   * point wins. Null until the picture has loaded.
+   */
+  traceUnderlays(point: Vec2, radius: number): TraceSnap | null {
+    const underlays = this.shownUnderlays();
+    for (let i = underlays.length - 1; i >= 0; i--) {
+      const u = underlays[i]!;
+      if (isDrawingUnderlay(u)) {
+        const analysis = this.drawings.analysis(u);
+        const hit = analysis && traceLinework(analysis, planToLocal(u, point), radius);
+        if (!hit) continue;
+        const toPlan = (q: Vec2) => localToPlan(u, q);
+        return {
+          ...hit,
+          point: toPlan(hit.point),
+          line: [toPlan(hit.line[0]), toPlan(hit.line[1])],
+          ...(hit.other ? { other: [toPlan(hit.other[0]), toPlan(hit.other[1])] as const } : {}),
+        };
+      }
+      if (!underlayContains(u, point)) continue;
+      const ink = this.images.ink(u.asset);
+      if (!ink) continue;
+      // mm in the plan per ink-map pixel.
+      const k = u.scale * ink.scale;
+      const pixel = planToUnderlay(u, point);
+      const hit = traceAt(ink.map, [pixel[0] / ink.scale, pixel[1] / ink.scale], {
+        radius: radius / k,
+        maxThickness: TRACE_MAX_THICKNESS / k,
+        minThickness: Math.max(2, TRACE_MIN_THICKNESS / k),
+      });
+      if (!hit) continue;
+      const toPlan = (q: Vec2): Vec2 => underlayToPlan(u, [q[0] * ink.scale, q[1] * ink.scale]);
+      const [band, other] = hit.bands;
+      return {
+        point: toPlan(hit.point),
+        kind: hit.kind,
+        line: [toPlan(band!.ends[0]), toPlan(band!.ends[1])],
+        thickness: band!.thickness * k,
+        ...(other ? { other: [toPlan(other.ends[0]), toPlan(other.ends[1])] as const } : {}),
+      };
+    }
+    return null;
   }
 
   /**
@@ -1568,6 +1767,7 @@ export class Editor {
         .map((l) => l.id),
     );
     this.sync.setVisibleLevels((id) => shown.has(id));
+    this.underlayScene.sync();
     this.refreshPlan();
   }
 
@@ -2133,6 +2333,458 @@ export class Editor {
     this.refresh();
   }
 
+  // ── Underlays ──────────────────────────────────────────────────
+
+  /** Shows or hides every underlay (a view setting, like roofs). */
+  toggleUnderlays(): void {
+    this.showUnderlays = !this.showUnderlays;
+    if (!this.showUnderlays && this.tool.id === "underlay") this.setTool("select");
+    this.underlayScene.sync();
+    this.refreshPlan();
+    this.refresh();
+  }
+
+  /**
+   * Imports dropped, pasted or picked files (ADR 0010): pictures and PDF pages become underlays on the
+   * active level, at `at` or the middle of the view, and the last one starts Set scale. A project file
+   * opens instead. Problems are reported as notices.
+   */
+  async importFiles(files: readonly File[], at?: Vec2): Promise<void> {
+    if (!files.length || this.importing.get()) return;
+    this.finishToolWork();
+    this.importing.set(true);
+    let last: UnderlayEntity | null = null;
+    let drew: UnderlayEntity | null = null;
+    try {
+      for (const file of files) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const kind = sniff(bytes.subarray(0, SNIFF_BYTES));
+        if (kind === "hsproj" && /\.hsproj$/i.test(file.name)) {
+          if (this.confirmReplace()) await this.openProject({ name: file.name, bytes, handle: null });
+          return;
+        }
+        if (kind === "dxf") {
+          try {
+            this.showNotice(`Reading ${file.name}…`);
+            const drawing = await this.addDrawingUnderlay(readDrawing({ name: file.name, bytes }), at);
+            drew = drawing;
+            last = null;
+          } catch (error) {
+            if (!(error instanceof ImportError)) console.error("Import failed", error);
+            this.showNotice(
+              error instanceof ImportError ? error.message : `Couldn't import ${file.name}.`,
+              "error",
+            );
+          }
+          continue;
+        }
+        try {
+          if (/\.pdf$/i.test(file.name)) this.showNotice(`Reading ${file.name}…`);
+          const picture = await readPicture(
+            { name: file.name, bytes },
+            (request) =>
+              new Promise<number | null>((resolve) =>
+                this.pagePick.set({
+                  ...request,
+                  choose: (page) => {
+                    this.pagePick.set(null);
+                    resolve(page);
+                  },
+                }),
+              ),
+          );
+          if (picture) {
+            last = await this.addUnderlay(picture, at);
+            drew = null;
+          }
+        } catch (error) {
+          if (!(error instanceof ImportError)) console.error("Import failed", error);
+          this.showNotice(
+            error instanceof ImportError ? error.message : `Couldn't import ${file.name}.`,
+            "error",
+          );
+        }
+      }
+    } finally {
+      this.importing.set(false);
+    }
+    if (last) {
+      this.startUnderlayStep(last.id, "scale");
+      this.showNotice(`Imported ${last.name}. Click the two ends of a length you know to set its scale.`);
+    } else if (drew) this.showNotice(this.drawingNotice(drew));
+  }
+
+  /** What to say about a drawing just imported: its layers, its units and what will make walls. */
+  private drawingNotice(u: UnderlayEntity): string {
+    const drawing = this.drawings.drawing(u.asset);
+    if (!drawing || !isDrawingUnderlay(u)) return `Imported ${u.name}.`;
+    const layers = drawing.layers.filter((l) => l.count).length;
+    const units = drawing.units
+      ? `in ${drawing.units.name}`
+      : `in ${guessDrawingUnits(Math.max(...u.pixels), drawing.metric).name.toLowerCase()} (a guess: check a length you know)`;
+    const walls = Object.entries(u.drawing.roles)
+      .filter(([, role]) => role === "walls")
+      .map(([name]) => name);
+    const next = walls.length
+      ? `Make walls in its panel builds the walls on ${walls.join(", ")}.`
+      : "Mark its wall layers in its panel, then Make walls.";
+    return `Imported ${u.name}: ${layers} layer${layers === 1 ? "" : "s"}, ${units}. ${next}`;
+  }
+
+  /** Asks for pictures or PDFs and imports them as underlays (the Import button). */
+  async importFromFile(): Promise<void> {
+    this.finishToolWork();
+    await this.importFiles(await chooseFiles(IMPORT_ACCEPT));
+  }
+
+  /** Puts a picture in the asset store and an underlay showing it on the active level, as one undo step. */
+  async addUnderlay(picture: Picture, at?: Vec2): Promise<UnderlayEntity> {
+    const asset = await this.assets.put(picture.bytes);
+    if (this.assets.name === "memory" && !this.warnedAssetMemory) {
+      this.warnedAssetMemory = true;
+      this.showNotice(
+        "This browser can't keep imported pictures after a reload. Save the project to a file to keep them.",
+        "error",
+      );
+    }
+    const underlay = createUnderlay({
+      name: picture.name,
+      level: this.level.id,
+      asset,
+      pixels: picture.pixels,
+      scale: startScale(picture.pixels, picture.paper),
+      position: at ?? this.viewCentre(),
+      ...(picture.paper ? { paper: picture.paper } : {}),
+    });
+    this.finishToolWork();
+    this.transact(`Import ${picture.name}`, (tx) => tx.put(underlay));
+    if (!this.showUnderlays) this.toggleUnderlays();
+    this.select([underlay.id]);
+    this.frameUnderlay(underlay.id);
+    return underlay;
+  }
+
+  /**
+   * Puts a CAD drawing in the asset store and an underlay showing it on the active level, as one undo step
+   * (ADR 0011). Its units come from the file, or are guessed from its size; layers off in the file start
+   * hidden, and layers get the roles chosen for their names before, or guessed from them.
+   */
+  async addDrawingUnderlay(file: DrawingImport, at?: Vec2): Promise<UnderlayEntity> {
+    const { drawing } = file;
+    const bounds = drawing.bounds!;
+    const asset = await this.assets.put(file.bytes);
+    this.drawings.prime(asset, drawing);
+    const span = Math.max(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1]);
+    const unit = drawing.units?.mm ?? guessDrawingUnits(span, drawing.metric).mm;
+    const earlier = this.store.ofKind("Underlay").filter(isDrawingUnderlay);
+    const { origin, ...placement } = drawingPlacement(bounds, unit, at ?? this.viewCentre(), earlier);
+    const underlay = createUnderlay({
+      name: file.name,
+      level: this.level.id,
+      asset,
+      ...placement,
+      opacity: DRAWING_OPACITY,
+      drawing: {
+        origin,
+        hidden: drawing.layers.filter((l) => l.hidden).map((l) => l.name),
+        roles: layerRoles(drawing.layers, loadRememberedRoles()),
+      },
+    });
+    this.finishToolWork();
+    this.transact(`Import ${file.name}`, (tx) => tx.put(underlay));
+    if (!this.showUnderlays) this.toggleUnderlays();
+    this.select([underlay.id]);
+    this.frameUnderlay(underlay.id);
+    return underlay;
+  }
+
+  /** Where the middle of the view the pointer was last in meets the active level's floor. */
+  private viewCentre(): Vec2 {
+    const rect = this.view.host.getBoundingClientRect();
+    const g = this.view.groundAt(rect.left + rect.width / 2, rect.top + rect.height / 2, this.elevation);
+    return g ? [Math.round(g[0]), Math.round(g[1])] : [0, 0];
+  }
+
+  /** Fits an underlay in every view on screen. */
+  frameUnderlay(id: string): void {
+    const u = this.store.get(id);
+    if (!isUnderlay(u)) return;
+    this.underlayScene.sync();
+    if (this.showsView(this.sceneView)) this.viewport.frame([id]);
+    if (this.showsView(this.planView)) this.planView.frameBounds(boundsOf(underlayCorners(u)));
+  }
+
+  /**
+   * Changes an underlay's name, opacity, turn, position or scale. Returns false for values out of range:
+   * an empty name, opacity outside 0 to 1, or a scale outside 0.01 to 1000 mm per pixel.
+   */
+  updateUnderlay(
+    id: string,
+    patch: Partial<Pick<UnderlayEntity, "name" | "opacity" | "rotation" | "position" | "scale">>,
+    label: string,
+    mergeKey?: string,
+  ): boolean {
+    const u = this.store.get(id);
+    if (!isUnderlay(u)) return false;
+    if (patch.name !== undefined && !patch.name.trim()) return false;
+    if (patch.opacity !== undefined && !(patch.opacity >= 0 && patch.opacity <= 1)) return false;
+    const [minScale, maxScale] = scaleLimits(u);
+    if (patch.scale !== undefined && !(patch.scale >= minScale && patch.scale <= maxScale)) return false;
+    if (patch.rotation !== undefined && !Number.isFinite(patch.rotation)) return false;
+    const clean = patch.name !== undefined ? { ...patch, name: patch.name.trim() } : patch;
+    this.transact(label, (tx) => tx.update(id, clean), mergeKey ? { mergeKey } : undefined);
+    return true;
+  }
+
+  /** Sets an underlay's width in the plan (mm), scaling it about its centre. */
+  setUnderlayWidth(id: string, width: number): boolean {
+    const u = this.store.get(id);
+    if (!isUnderlay(u) || !(width > 0)) return false;
+    return this.updateUnderlay(id, { scale: width / u.pixels[0] }, "Resize underlay");
+  }
+
+  /** Sets a PDF page's drawing scale to 1:n, about its centre. False for a photo, whose paper size isn't known. */
+  setUnderlayDrawingScale(id: string, n: number): boolean {
+    const u = this.store.get(id);
+    if (!isUnderlay(u) || !u.paper || !(n > 0)) return false;
+    return this.updateUnderlay(id, { scale: scaleForDrawing(u.paper, n) }, "Set drawing scale");
+  }
+
+  /** Scales an underlay about `a` so the line from `a` to `b` is `length` mm long (Set scale). */
+  calibrateUnderlay(id: string, a: Vec2, b: Vec2, length: number): boolean {
+    const u = this.store.get(id);
+    const measured = distance(a, b);
+    if (!isUnderlay(u) || measured < 1e-6 || !(length > 0)) return false;
+    const patch = scaledAbout(u, a, length / measured);
+    const [minScale, maxScale] = scaleLimits(u);
+    if (!(patch.scale >= minScale && patch.scale <= maxScale)) {
+      this.showNotice("That would make the underlay unreasonably large or small. Check the length.", "error");
+      return false;
+    }
+    this.transact("Set underlay scale", (tx) => tx.update(id, patch));
+    return true;
+  }
+
+  /** Turns an underlay about `a` so the line from `a` to `b` lies level or plumb (Straighten). */
+  straightenUnderlay(id: string, a: Vec2, b: Vec2): boolean {
+    const u = this.store.get(id);
+    const turn = straighteningTurn(a, b);
+    if (!isUnderlay(u) || turn === null) return false;
+    this.transact("Straighten underlay", (tx) => tx.update(id, turnedAbout(u, a, turn)));
+    return true;
+  }
+
+  /** Moves an underlay so the point `from` lands on `to`. */
+  moveUnderlay(id: string, from: Vec2, to: Vec2): boolean {
+    const u = this.store.get(id);
+    if (!isUnderlay(u)) return false;
+    this.transact("Move underlay", (tx) => tx.update(id, { position: add(u.position, sub(to, from)) }));
+    return true;
+  }
+
+  /** Sets a drawing underlay's units (mm in one drawing unit), scaling it about its centre. */
+  setUnderlayUnits(id: string, mm: number): boolean {
+    const u = this.store.get(id);
+    if (!isUnderlay(u) || !isDrawingUnderlay(u) || !(mm > 0)) return false;
+    return this.updateUnderlay(id, { scale: mm }, "Set drawing units");
+  }
+
+  /**
+   * Shows or hides a drawing's layer, or sets what it draws (walls, doors, windows or none). A role chosen
+   * here is remembered in this browser for layers of the same name in later drawings.
+   */
+  setDrawingLayer(id: string, layer: string, patch: { shown?: boolean; role?: LayerRole | null }): boolean {
+    const u = this.store.get(id);
+    if (!isUnderlay(u) || !isDrawingUnderlay(u)) return false;
+    let { hidden, roles } = u.drawing;
+    if (patch.shown !== undefined) {
+      const others = hidden.filter((name) => name !== layer);
+      hidden = patch.shown ? others : [...others, layer];
+    }
+    if (patch.role !== undefined) {
+      const { [layer]: _, ...rest } = roles;
+      roles = patch.role ? { ...rest, [layer]: patch.role } : rest;
+      rememberRole(layer, patch.role);
+    }
+    const label =
+      patch.role !== undefined ? "Set layer role" : patch.shown ? "Show drawing layer" : "Hide drawing layer";
+    this.transact(label, (tx) => tx.update(id, { drawing: { ...u.drawing, hidden, roles } }));
+    return true;
+  }
+
+  /**
+   * Makes walls, with their doors and windows, from a drawing underlay (ADR 0011): the walls found on its
+   * wall layers (or every shown layer if none is marked), on the underlay's level, in the wall tool's type
+   * (a variant of it for each thickness), as one undo step. Walls already there are skipped, and new walls
+   * are split where they cross others so they join. Returns how many walls were made.
+   */
+  makeWallsFromDrawing(id: string): number {
+    const u = this.store.get(id);
+    if (!isUnderlay(u) || !isDrawingUnderlay(u)) return 0;
+    const analysis = this.drawings.analysis(u);
+    if (!analysis) {
+      this.showNotice("The drawing hasn't loaded yet.", "error");
+      return 0;
+    }
+    this.finishToolWork();
+    const existing = this.levelWalls(u.level);
+    const inPlan = analysis.walls.walls.map((w) => ({
+      ...w,
+      start: localToPlan(u, w.start),
+      end: localToPlan(u, w.end),
+    }));
+    // A wall already drawn along a found one stays as it is, but takes the doors and windows found in it.
+    const onExisting: { host: WallEntity; opening: FoundOpening }[] = [];
+    const found = inPlan.filter((w) => {
+      const host = existing.find((e) => coincides(e, w));
+      if (!host) return true;
+      onExisting.push(...openingsOnto(host, w, this.openings()).map((opening) => ({ host, opening })));
+      return false;
+    });
+    if (!found.length && !onExisting.length) {
+      this.showNotice(
+        analysis.walls.walls.length
+          ? "Those walls are already there."
+          : `No walls found on ${analysis.wallLayers.join(", ") || "the shown layers"}. Check which layers draw walls.`,
+        "error",
+      );
+      return 0;
+    }
+    // Split where walls cross, so they join there; openings go with the piece they're in.
+    const pieces: { start: Vec2; end: Vec2; thickness: number; openings: FoundOpening[] }[] = [];
+    found.forEach((w, i) => {
+      const others = [...existing, ...found.filter((_, j) => j !== i)];
+      const length = distance(w.start, w.end);
+      const cuts = [0, ...crossingsAlong(w.start, w.end, others), length];
+      for (let k = 1; k < cuts.length; k++) {
+        const [a, b] = [cuts[k - 1]!, cuts[k]!];
+        if (b - a < MIN_WALL_LENGTH) continue;
+        const along = (t: number): Vec2 => [
+          w.start[0] + ((w.end[0] - w.start[0]) * t) / length,
+          w.start[1] + ((w.end[1] - w.start[1]) * t) / length,
+        ];
+        const openings = w.openings
+          .filter((o) => o.offset - o.width / 2 >= a - 1e-6 && o.offset + o.width / 2 <= b + 1e-6)
+          .map((o) => ({ ...o, offset: o.offset - a }));
+        pieces.push({ start: along(a), end: along(b), thickness: w.thickness, openings });
+      }
+    });
+    const settings = this.wallSettings.get();
+    let doors = 0;
+    let windows = 0;
+    this.transact(`Make walls from ${u.name}`, (tx) => {
+      const types = new Map<number, string>();
+      const wallNames = this.store.ofKind("Wall").map((w) => w.name);
+      const openingNames = this.openings().map((o) => o.name);
+      const made: WallEntity[] = [];
+      for (const piece of pieces) {
+        const thickness = Math.round(piece.thickness * 10) / 10;
+        let typeId = types.get(thickness);
+        if (!typeId) {
+          typeId = this.newWallType(tx, { typeId: settings.typeId, thickness }).id;
+          types.set(thickness, typeId);
+        }
+        const wall = createWall({
+          name: nextName("Wall", wallNames),
+          level: u.level,
+          start: piece.start,
+          end: piece.end,
+          typeId,
+          thickness,
+          height: settings.height,
+          justify: "center",
+        });
+        wallNames.push(wall.name);
+        made.push(wall);
+        tx.put(wall);
+        for (const o of piece.openings) {
+          const type = openingType(
+            o.category === "window"
+              ? DEFAULT_OPENING_TYPE.window
+              : o.double
+                ? "door-double"
+                : DEFAULT_OPENING_TYPE.door,
+          );
+          const opening = createOpening({
+            name: nextName(openingNamePrefix(type), openingNames),
+            host: wall.id,
+            typeId: type.id,
+            offset: Math.round(o.offset * 10) / 10,
+            width: Math.round(o.width * 10) / 10,
+            height: type.height,
+            sill: type.sill,
+            hinge: o.hinge,
+            side: o.side,
+          });
+          openingNames.push(opening.name);
+          tx.put(opening);
+          if (type.category === "door") doors++;
+          else windows++;
+        }
+      }
+      // Exterior layers face out: a wall with walls all round its right side and open space to its left is flipped.
+      const all = [...existing, ...made];
+      for (const wall of made) if (outsideOnLeft(wall, all)) tx.update(wall.id, { flipped: true });
+      for (const { host, opening: o } of onExisting) {
+        const type = openingType(
+          o.category === "window"
+            ? DEFAULT_OPENING_TYPE.window
+            : o.double
+              ? "door-double"
+              : DEFAULT_OPENING_TYPE.door,
+        );
+        const opening = createOpening({
+          name: nextName(openingNamePrefix(type), openingNames),
+          host: host.id,
+          typeId: type.id,
+          offset: Math.round(o.offset * 10) / 10,
+          width: Math.round(o.width * 10) / 10,
+          height: type.height,
+          sill: type.sill,
+          hinge: o.hinge,
+          side: o.side,
+        });
+        openingNames.push(opening.name);
+        tx.put(opening);
+        if (type.category === "door") doors++;
+        else windows++;
+      }
+    });
+    const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const extras = [doors ? count(doors, "door") : "", windows ? count(windows, "window") : ""].filter(
+      Boolean,
+    );
+    this.showNotice(
+      pieces.length
+        ? `Made ${count(pieces.length, "wall")}${extras.length ? ` with ${extras.join(" and ")}` : ""} from ${u.name}.`
+        : `Added ${extras.join(" and ")} from ${u.name} to the walls already there.`,
+    );
+    return pieces.length;
+  }
+
+  /** Whether an underlay's picture or drawing is loading, ready or missing. */
+  underlayStatus(u: UnderlayEntity): "loading" | "ready" | "missing" {
+    return isDrawingUnderlay(u) ? this.drawings.status(u.asset) : this.images.status(u.asset);
+  }
+
+  /** Starts Set scale, Straighten or Move on an underlay with the underlay tool. */
+  startUnderlayStep(id: string, step: UnderlayStep): void {
+    const u = this.store.get(id);
+    if (!isUnderlay(u)) return;
+    if (u.level !== this.activeLevel) this.setActiveLevel(u.level);
+    if (!this.showUnderlays) this.toggleUnderlays();
+    this.finishToolWork();
+    if (this.tool.id === "underlay") this.setTool("select");
+    this.tools.underlay.begin(id, step);
+    this.setTool("underlay");
+    this.setSelection([id]);
+  }
+
+  /** What the underlay tool is doing, if it's active. */
+  underlayTask(): UnderlayTool["task"] {
+    return this.tool.id === "underlay" ? this.tools.underlay.task : null;
+  }
+
   /**
    * Commit hook, run before the others: keeps each changed wall's type in the document and its
    * thickness equal to the type's, inside the same undo step. Library types that walls start using
@@ -2412,6 +3064,23 @@ export class Editor {
     const walls = this.selectedWalls();
     const wallIds = new Set(walls.map((w) => w.id));
     const openings = this.selectedOpenings().filter((o) => !wallIds.has(o.host));
+    const underlays = this.selectedUnderlays();
+    if (
+      underlays.length &&
+      !blocks.length &&
+      !stairs.length &&
+      !furniture.length &&
+      !walls.length &&
+      !openings.length
+    ) {
+      this.transact(
+        "Nudge underlay",
+        (tx) =>
+          underlays.forEach(({ id, position: [x, y] }) => tx.update(id, { position: [x + dx, y + dy] })),
+        { mergeKey: `nudge:${this.selection.join(",")}` },
+      );
+      return;
+    }
     if (!blocks.length && !stairs.length && !furniture.length && !walls.length && !openings.length) return;
     const mergeKey = `nudge:${this.selection.join(",")}`;
     const wallLines: Map<string, WallLine> = walls.length
@@ -2455,6 +3124,11 @@ export class Editor {
 
   /** Fits the selection, or everything shown, in every view on screen. */
   frame(): void {
+    const underlays = this.selectedUnderlays();
+    if (underlays.length === this.selection.length && underlays.length) {
+      this.frameUnderlay(underlays[0]!.id);
+      return;
+    }
     for (const view of this.visibleViews()) view.frame(this.selection);
   }
 
@@ -2538,6 +3212,8 @@ export class Editor {
       cutHeight: PLAN_CUT_HEIGHT,
     });
     this.planView.setDrawing(drawing);
+    const pictures = this.shownUnderlays().flatMap((u) => underlayCorners(u));
+    this.planView.setUnderlayBounds(pictures.length ? boundsOf(pictures) : null);
     this.planDrawing.set(drawing);
   }
 
@@ -2557,7 +3233,7 @@ export class Editor {
   newProject(): void {
     this.transact("New project", (tx) => {
       for (const e of this.store.all())
-        if (isElement(e) || isRoom(e) || isLevel(e) || isDimension(e)) tx.delete(e.id);
+        if (isElement(e) || isRoom(e) || isLevel(e) || isDimension(e) || isUnderlay(e)) tx.delete(e.id);
       tx.put(createProject({ unitSystem: this.units }));
       tx.put(createLevel({ id: GROUND_LEVEL_ID }));
     });
@@ -2576,7 +3252,19 @@ export class Editor {
     this.finishToolWork();
     const name = this.project.name;
     try {
-      const bytes = encodeProject(serialize(this.store, HOUSE_SCHEMA), name);
+      const assets = new Map<string, Uint8Array>();
+      let missing = 0;
+      for (const id of underlayAssets(this.store.all())) {
+        const bytes = await this.assets.get(id);
+        if (bytes) assets.set(id, bytes);
+        else missing++;
+      }
+      if (missing)
+        this.showNotice(
+          `${plural(missing, "underlay picture")} couldn't be found, so the file won't have them.`,
+          "error",
+        );
+      const bytes = encodeProject(serialize(this.store, HOUSE_SCHEMA), name, assets);
       const result = await saveFile(bytes, projectFileName(name), saveAs ? null : this.fileHandle);
       if (result.status === "saved") {
         this.fileHandle = result.handle;
@@ -2592,20 +3280,33 @@ export class Editor {
 
   async openFromFile(): Promise<void> {
     this.finishToolWork();
-    if (
-      this.elements().length > 0 &&
-      !window.confirm(
+    if (!this.confirmReplace()) return;
+    const file = await openFile().catch((error: unknown) => {
+      console.error("Open failed", error);
+      this.showNotice("Couldn't open the file.", "error");
+      return null;
+    });
+    if (file) await this.openProject(file);
+  }
+
+  /** Whether it's fine to replace the current project: it's empty, or the user says so. */
+  private confirmReplace(): boolean {
+    return (
+      this.elements().length === 0 ||
+      window.confirm(
         "Open another project? The current one will be replaced. Save it to a file first to keep it.",
       )
-    ) {
-      return;
-    }
+    );
+  }
+
+  /** Replaces the document with a project file's, putting its assets in the store first. */
+  private async openProject(file: { name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null }) {
     try {
-      const file = await openFile();
-      if (!file) return;
-      const { document } = decodeProject(file.bytes);
+      const { document, assets } = decodeProject(file.bytes);
+      for (const bytes of assets.values()) await this.assets.put(bytes);
       this.finishToolWork();
       this.tool.cancel?.();
+      this.setTool("select");
       this.setSelection([], false);
       this.store.load(prepareDocument(document.entities));
       this.activeLevel = this.levels()[0]!.id;
@@ -2649,6 +3350,10 @@ export class Editor {
     this.applyLevelView();
     this.applyLighting();
     this.setCursor(this.tool.cursor, true);
+    // Pictures nothing uses any more (undo history doesn't outlive a session) are cleared away.
+    void collectAssets(this.assets, underlayAssets(this.store.all()), ASSET_GRACE_MS).catch(
+      (error: unknown) => console.error("Couldn't clear unused assets", error),
+    );
     this.autosave = startAutosave(this.store, {
       storage: this.storage,
       key: AUTOSAVE_KEY,
@@ -2666,6 +3371,8 @@ export class Editor {
 
   private onDocChange(event: ChangeEvent<HouseEntity>): void {
     this.sync.apply(event.changes);
+    if (event.changes.some((c) => isUnderlay(c.before) || isUnderlay(c.after) || isLevel(c.after)))
+      this.underlayScene.sync();
     if (event.changes.some((c) => isLevel(c.before) || isLevel(c.after))) {
       // Undo can remove the level being worked on; carry on with the nearest one left.
       if (!isLevel(this.store.get(this.activeLevel))) {
@@ -2712,6 +3419,7 @@ export class Editor {
       viewMode: this.viewMode,
       showRoofs: this.showRoofs,
       sunlight: this.sunlight,
+      showUnderlays: this.showUnderlays,
     };
   }
 
@@ -2775,7 +3483,14 @@ export class Editor {
     const onContextMenu = (e: Event) => e.preventDefault();
     // Catalog cards dragged onto the view: the furniture tool shows the piece and places it on drop.
     const carriesFurniture = (e: DragEvent) => e.dataTransfer?.types.includes(FURNITURE_DRAG_TYPE) ?? false;
+    // Files dragged onto the view: pictures and PDFs become underlays where they're dropped.
+    const carriesFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
     const onDragOver = (e: DragEvent) => {
+      if (carriesFiles(e)) {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        return;
+      }
       if (!carriesFurniture(e)) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
@@ -2785,6 +3500,14 @@ export class Editor {
       if (carriesFurniture(e) && !host.contains(e.relatedTarget as Node | null)) this.furnitureDragLeave();
     };
     const onDrop = (e: DragEvent) => {
+      if (carriesFiles(e)) {
+        e.preventDefault();
+        const files = [...(e.dataTransfer?.files ?? [])];
+        const ground = view.groundAt(e.clientX, e.clientY, this.elevation);
+        this.useView(view);
+        void this.importFiles(files, ground ? [Math.round(ground[0]), Math.round(ground[1])] : undefined);
+        return;
+      }
       if (!carriesFurniture(e)) return;
       e.preventDefault();
       this.dropFurniture(view, e.clientX, e.clientY, e.altKey);
@@ -2894,7 +3617,7 @@ export class Editor {
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (isEditable(e.target)) return;
+    if (isEditable(e.target, e.key)) return;
     this.onModifierChange(e);
     if (this.tool.onKeyDown?.(e)) {
       e.preventDefault();
@@ -2969,6 +3692,7 @@ export class Editor {
     const onScheme = () => {
       const { gridColor, gridMajorColor } = gridColors();
       this.viewport.setGridColors(gridColor, gridMajorColor);
+      this.underlayScene.setLineColor(cssVar("--plan-thin", "#8a93a3"));
     };
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", onVisibility);
@@ -2988,8 +3712,97 @@ export class Editor {
     cancelAnimationFrame(this.moveFrame);
     this.tool.deactivate?.();
     this.sync.dispose();
+    this.underlayScene.dispose();
+    this.images.dispose();
+    this.drawings.dispose();
     this.sceneView.detach();
     this.planView.dispose();
     this.viewport.dispose();
   }
+}
+
+/** Whether a found wall lies along a wall already drawn: the same line, within 5 mm, over half its length. */
+function coincides(existing: WallLine, wall: WallLine): boolean {
+  const length = distance(existing.start, existing.end);
+  const other = distance(wall.start, wall.end);
+  if (length < 1e-6 || other < 1e-6) return false;
+  const d: Vec2 = [
+    (existing.end[0] - existing.start[0]) / length,
+    (existing.end[1] - existing.start[1]) / length,
+  ];
+  const off = (p: Vec2) => Math.abs((p[0] - existing.start[0]) * d[1] - (p[1] - existing.start[1]) * d[0]);
+  if (off(wall.start) > 5 || off(wall.end) > 5) return false;
+  const along = (p: Vec2) => (p[0] - existing.start[0]) * d[0] + (p[1] - existing.start[1]) * d[1];
+  const [a, b] = [along(wall.start), along(wall.end)].sort((x, y) => x - y) as [number, number];
+  return Math.min(b, length) - Math.max(a, 0) >= 0.5 * other;
+}
+
+/**
+ * Whether a wall's outside is on its left: a point just past its right face is enclosed by walls (rays four
+ * ways all hit one) and a point just past its left face isn't.
+ */
+function outsideOnLeft(wall: WallEntity, walls: readonly WallLine[]): boolean {
+  const length = distance(wall.start, wall.end);
+  if (length < 1e-6) return false;
+  const n: Vec2 = [-(wall.end[1] - wall.start[1]) / length, (wall.end[0] - wall.start[0]) / length];
+  const mid: Vec2 = [(wall.start[0] + wall.end[0]) / 2, (wall.start[1] + wall.end[1]) / 2];
+  const reach = wall.thickness / 2 + 300;
+  const enclosed = (p: Vec2) =>
+    (
+      [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as Vec2[]
+    ).every((dir) =>
+      walls.some((w) => {
+        const e: Vec2 = [w.end[0] - w.start[0], w.end[1] - w.start[1]];
+        const denom = dir[0] * e[1] - dir[1] * e[0];
+        if (Math.abs(denom) < 1e-12) return false;
+        const q: Vec2 = [w.start[0] - p[0], w.start[1] - p[1]];
+        const s = (q[0] * e[1] - q[1] * e[0]) / denom;
+        const t = (q[0] * dir[1] - q[1] * dir[0]) / denom;
+        return s > 0 && t >= 0 && t <= 1;
+      }),
+    );
+  const left: Vec2 = [mid[0] + n[0] * reach, mid[1] + n[1] * reach];
+  const right: Vec2 = [mid[0] - n[0] * reach, mid[1] - n[1] * reach];
+  return enclosed(right) && !enclosed(left);
+}
+
+/**
+ * The openings found in a drawing's wall, moved onto a wall already drawn along it: offsets along its
+ * reference line, hinge and swing turned if it runs the other way. Leaves out any that wouldn't fit on it or
+ * would overlap an opening it has.
+ */
+function openingsOnto(
+  host: WallEntity,
+  wall: { start: Vec2; end: Vec2; openings: readonly FoundOpening[] },
+  openings: readonly OpeningEntity[],
+): FoundOpening[] {
+  const length = distance(host.start, host.end);
+  const u: Vec2 = [(host.end[0] - host.start[0]) / length, (host.end[1] - host.start[1]) / length];
+  const foundLength = distance(wall.start, wall.end);
+  const w: Vec2 = [(wall.end[0] - wall.start[0]) / foundLength, (wall.end[1] - wall.start[1]) / foundLength];
+  const reversed = u[0] * w[0] + u[1] * w[1] < 0;
+  const taken = openings
+    .filter((o) => o.host === host.id)
+    .map((o) => [o.offset - o.width / 2, o.offset + o.width / 2]);
+  const out: FoundOpening[] = [];
+  for (const o of wall.openings) {
+    const centre: Vec2 = [wall.start[0] + w[0] * o.offset, wall.start[1] + w[1] * o.offset];
+    const offset = (centre[0] - host.start[0]) * u[0] + (centre[1] - host.start[1]) * u[1];
+    const [a, b] = [offset - o.width / 2, offset + o.width / 2];
+    if (a < 0 || b > length || taken.some(([c, d]) => a < d! + 50 && b > c! - 50)) continue;
+    taken.push([a, b]);
+    out.push({
+      ...o,
+      offset,
+      ...(reversed
+        ? { hinge: o.hinge === "start" ? "end" : "start", side: o.side === "left" ? "right" : "left" }
+        : {}),
+    });
+  }
+  return out;
 }

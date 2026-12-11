@@ -26,3 +26,12 @@ export {
   type KeyValueStorage,
 } from "./storage";
 export { startAutosave, type Autosave, type AutosaveOptions, type SaveState } from "./autosave";
+export {
+  assetId,
+  bestAssetStore,
+  collectAssets,
+  isAssetId,
+  memoryAssetStore,
+  opfsAssetStore,
+  type AssetStore,
+} from "./assets";

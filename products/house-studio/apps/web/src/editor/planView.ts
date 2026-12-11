@@ -14,6 +14,16 @@ import {
 } from "./planCamera";
 import type { EditorView } from "./views";
 
+type Bounds = { min: readonly [number, number]; max: readonly [number, number] };
+
+function mergeBounds(a: Bounds | null, b: Bounds | null): Bounds | null {
+  if (!a || !b) return a ?? b;
+  return {
+    min: [Math.min(a.min[0], b.min[0]), Math.min(a.min[1], b.min[1])],
+    max: [Math.max(a.max[0], b.max[0]), Math.max(a.max[1], b.max[1])],
+  };
+}
+
 /** How close (px) the pointer must be to a wall, door, window or block to pick it. */
 const PICK_PX = 4;
 /** Zoom per wheel notch (100 px of deltaY). */
@@ -32,6 +42,8 @@ export class PlanView implements EditorView {
   /** Height (mm) reported for picked points: the active level's floor. */
   elevation = 0;
   private drawing: PlanDrawing = EMPTY_PLAN;
+  /** The box around the underlays shown, which fitting the level takes in too. */
+  private underlayBounds: Bounds | null = null;
   private controlsEnabled = true;
   private framed = false;
   private pan: { id: number; x: number; y: number } | null = null;
@@ -100,6 +112,19 @@ export class PlanView implements EditorView {
     this.drawing = drawing;
   }
 
+  /** The box around the underlays on screen (or null), so fitting the level shows them. */
+  setUnderlayBounds(bounds: Bounds | null): void {
+    this.underlayBounds = bounds;
+  }
+
+  /** Fits a box (mm) in view. */
+  frameBounds(bounds: Bounds): void {
+    this.measure();
+    if (!this.visible) return;
+    this.framed = true;
+    this.setCamera(fitPlan(bounds, this.size.get()));
+  }
+
   setCamera(camera: PlanCamera): void {
     this.camera.set(camera);
     this.bump();
@@ -161,7 +186,7 @@ export class PlanView implements EditorView {
     this.framed = true;
     const wanted = ids?.length ? new Set(ids) : null;
     const polygons = wanted ? this.drawing.regions.filter((r) => wanted.has(r.id)).map((r) => r.polygon) : [];
-    let bounds = this.drawing.bounds;
+    let bounds = mergeBounds(this.drawing.bounds, wanted ? null : this.underlayBounds);
     if (polygons.length) {
       const xs = polygons.flatMap((p) => p.map((q) => q[0]));
       const ys = polygons.flatMap((p) => p.map((q) => q[1]));

@@ -29,6 +29,7 @@ export function Brand() {
 export function TopBar() {
   const editor = useEditor();
   const state = useSignal(editor.state);
+  const importing = useSignal(editor.importing);
   const project = editor.project;
 
   return (
@@ -60,6 +61,17 @@ export function TopBar() {
           label="Save project"
           shortcut="Ctrl+S"
           onClick={() => void editor.saveToFile()}
+        />
+        <ToolButton
+          icon="import"
+          label={
+            importing
+              ? "Importing…"
+              : "Import a plan to trace: a picture, PDF or DXF (or drop one on the view)"
+          }
+          testId="import-underlay"
+          disabled={importing}
+          onClick={() => void editor.importFromFile()}
         />
         <ToolbarSeparator />
         <ToolButton

@@ -187,7 +187,11 @@ export function DrawingOverlay({ view }: { view: EditorView }) {
         ),
       )}
       {marker?.label && markerPt ? (
-        <span className="draw-overlay__tag" style={{ left: markerPt.x + 12, top: markerPt.y + 12 }}>
+        <span
+          className="draw-overlay__tag"
+          data-testid="snap-tag"
+          style={{ left: markerPt.x + 12, top: markerPt.y + 12 }}
+        >
           {marker.label}
         </span>
       ) : null}
@@ -236,6 +240,13 @@ function Marker({ kind, at }: { kind: SnapKind; at: Pt }) {
       );
     case "aligned":
       return <circle className="draw-overlay__marker" cx={x} cy={y} r={5} />;
+    case "trace":
+      return (
+        <g className="draw-overlay__marker draw-overlay__marker--trace">
+          <rect x={x - 6} y={y - 6} width={12} height={12} transform={`rotate(45 ${x} ${y})`} />
+          <path d={`M${x - 3} ${y}H${x + 3}M${x} ${y - 3}V${y + 3}`} />
+        </g>
+      );
     default:
       return <circle className="draw-overlay__marker draw-overlay__marker--dot" cx={x} cy={y} r={3.5} />;
   }

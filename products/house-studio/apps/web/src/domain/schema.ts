@@ -416,6 +416,52 @@ export interface FurnitureEntity extends Entity {
   readonly light?: FurnitureLight;
 }
 
+/**
+ * A picture to trace over: a floor-plan photo, scan or PDF page, placed on a level at a scale. Its image
+ * is an asset kept beside the document, not in it (ADR 0010). Underlays are never part of the model:
+ * they aren't counted, moved with a selection or picked by clicking in a view.
+ */
+export interface UnderlayEntity extends Entity {
+  readonly kind: "Underlay";
+  readonly name: string;
+  /** Id of the level it's shown on. */
+  readonly level: string;
+  /** The asset holding its image (see `AssetStore`). */
+  readonly asset: string;
+  /** The image's width and height, px. */
+  readonly pixels: readonly [number, number];
+  /** Where the image's centre is in plan, mm. */
+  readonly position: Vec2;
+  /** Model mm per image pixel. */
+  readonly scale: number;
+  /** Turn about its centre, radians counter-clockwise. */
+  readonly rotation: number;
+  /** 0 (invisible) to 1. */
+  readonly opacity: number;
+  /** For a PDF page: mm on paper per image pixel, so its drawing scale is 1:(scale / paper). */
+  readonly paper?: number;
+  /**
+   * For a CAD drawing (a DXF file) rather than a picture (ADR 0011): its "pixels" are drawing units, and
+   * this says where its coordinates sit and how its layers are used.
+   */
+  readonly drawing?: UnderlayDrawing;
+}
+
+/** What a CAD layer draws, where that matters for making walls from it. */
+export type LayerRole = "walls" | "doors" | "windows";
+
+export interface UnderlayDrawing {
+  /**
+   * The drawing's own coordinates (in its units, y up) at the underlay's top-left corner, so a drawing
+   * point (x, y) is at "pixel" (x − origin x, origin y − y).
+   */
+  readonly origin: Vec2;
+  /** Layers not shown, and not snapped to. */
+  readonly hidden: readonly string[];
+  /** Layers that draw walls, doors or windows; the rest are just linework. */
+  readonly roles: Readonly<Record<string, LayerRole>>;
+}
+
 export type HouseEntity =
   | ProjectEntity
   | LevelEntity
@@ -428,7 +474,8 @@ export type HouseEntity =
   | RoofEntity
   | StairEntity
   | FurnitureEntity
-  | DimensionEntity;
+  | DimensionEntity
+  | UnderlayEntity;
 /**
  * Entities the user places (counted and deletable), as opposed to settings, levels and rooms. All but
  * roofs can be moved; roofs follow the walls they stand on.
@@ -495,6 +542,17 @@ export const MAX_STAIR_RISERS = 60;
 /** Smallest furniture width, depth and height, mm. */
 export const MIN_FURNITURE_SIZE = 10;
 
+/** New underlays show at 60% so the plan drawn over them reads clearly. */
+export const UNDERLAY_DEFAULTS = { opacity: 0.6 } as const satisfies Pick<UnderlayEntity, "opacity">;
+/** Underlay scales outside 0.01 to 1000 mm per pixel are refused: a pixel from 10 µm to a metre. */
+export const MIN_UNDERLAY_SCALE = 0.01;
+export const MAX_UNDERLAY_SCALE = 1000;
+/** A drawing's scale (mm per drawing unit) goes from a micrometre to a kilometre. */
+export const MIN_DRAWING_SCALE = 0.001;
+export const MAX_DRAWING_SCALE = 1_000_000;
+/** Linework shows at 85%: thin lines need more strength than a picture. */
+export const DRAWING_OPACITY = 0.85;
+
 export const HOUSE_SCHEMA: Schema = {
   format: "house-studio/document",
   // v2 (M1 slice 1): adds Wall entities. v3 (M1 slice 2): adds Opening entities; older documents
@@ -511,7 +569,11 @@ export const HOUSE_SCHEMA: Schema = {
   // v10 (M2 slice 4): adds Furniture entities; v9 documents have none, so they upgrade unchanged (ADR 0008).
   // v11 (M2 slice 5): adds the project's site and lighting and a lamp on light fittings, all optional, so v10
   // documents upgrade unchanged (ADR 0009).
-  version: 11,
+  // v12 (M3 slice 1): adds Underlay entities, whose images are assets beside the document; v11 documents
+  // have none, so they upgrade unchanged (ADR 0010).
+  // v13 (M3 slice 2): underlays can be CAD drawings (DXF files) with layer settings; the field is optional,
+  // so v12 documents upgrade unchanged (ADR 0011).
+  version: 13,
   migrations: {
     1: (doc) => doc,
     2: (doc) => doc,
@@ -531,6 +593,8 @@ export const HOUSE_SCHEMA: Schema = {
     8: (doc) => ({ ...doc, entities: ensureMaterials(doc.entities as HouseEntity[]) }),
     9: (doc) => doc,
     10: (doc) => doc,
+    11: (doc) => doc,
+    12: (doc) => doc,
   },
 };
 
@@ -548,11 +612,12 @@ export const isElement = (e: Entity | undefined): e is ElementEntity =>
   isBlock(e) || isWall(e) || isOpening(e) || isRoof(e) || isStair(e) || isFurniture(e);
 export const isDimension = (e: Entity | undefined): e is DimensionEntity => e?.kind === "Dimension";
 export const isAnnotation = (e: Entity | undefined): e is AnnotationEntity => isDimension(e);
+export const isUnderlay = (e: Entity | undefined): e is UnderlayEntity => e?.kind === "Underlay";
 export const isSelectable = (e: Entity | undefined): e is SelectableEntity =>
   isElement(e) || isRoom(e) || isAnnotation(e);
-/** Entities the user can delete directly: elements and annotations (rooms follow their walls). */
-export const isDeletable = (e: Entity | undefined): e is ElementEntity | AnnotationEntity =>
-  isElement(e) || isAnnotation(e);
+/** Entities the user can delete directly: elements, annotations and underlays (rooms follow their walls). */
+export const isDeletable = (e: Entity | undefined): e is ElementEntity | AnnotationEntity | UnderlayEntity =>
+  isElement(e) || isAnnotation(e) || isUnderlay(e);
 export const isProject = (e: Entity | undefined): e is ProjectEntity => e?.kind === "Project";
 
 export function createProject(init: Partial<Omit<ProjectEntity, "id" | "kind">> = {}): ProjectEntity {
@@ -735,9 +800,28 @@ export function createDimension(
   };
 }
 
+export function createUnderlay(
+  init: Partial<Omit<UnderlayEntity, "kind">> & Pick<UnderlayEntity, "asset" | "pixels" | "scale">,
+): UnderlayEntity {
+  return {
+    id: init.id ?? createId("underlay"),
+    kind: "Underlay",
+    name: init.name ?? "Underlay",
+    level: init.level ?? GROUND_LEVEL_ID,
+    asset: init.asset,
+    pixels: init.pixels,
+    position: init.position ?? [0, 0],
+    scale: init.scale,
+    rotation: init.rotation ?? 0,
+    opacity: init.opacity ?? UNDERLAY_DEFAULTS.opacity,
+    ...(init.paper !== undefined ? { paper: init.paper } : {}),
+    ...(init.drawing !== undefined ? { drawing: init.drawing } : {}),
+  };
+}
+
 /**
  * Makes a loaded document well-formed: adds a Project entity and a level if there are none, puts
- * walls, blocks, rooms, roofs, stairs, furniture and dimensions whose level is missing on the lowest level, drops openings
+ * walls, blocks, rooms, roofs, stairs, furniture, dimensions and underlays whose level is missing on the lowest level, drops openings
  * whose host wall is missing (they could never be shown or selected) and roofs whose outline and edges
  * don't match up, and gives every wall a type that
  * matches its thickness (see `ensureWallTypes`). Rooms are settled separately (`prepareDocument`),
@@ -758,7 +842,14 @@ export function ensureProject(entities: readonly HouseEntity[]): HouseEntity[] {
     .filter((e) => !isOpening(e) || walls.has(e.host))
     .filter((e) => !isRoof(e) || (e.outline.length >= 3 && e.edges.length === e.outline.length))
     .map((e) =>
-      (isWall(e) || isBlock(e) || isRoom(e) || isRoof(e) || isStair(e) || isFurniture(e) || isDimension(e)) &&
+      (isWall(e) ||
+        isBlock(e) ||
+        isRoom(e) ||
+        isRoof(e) ||
+        isStair(e) ||
+        isFurniture(e) ||
+        isDimension(e) ||
+        isUnderlay(e)) &&
       !levelIds.has(e.level)
         ? { ...e, level: lowest }
         : e,

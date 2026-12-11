@@ -1,6 +1,6 @@
 # PRD: 3D House Builder (`house-studio`)
 
-Status: Draft · Last updated: 2026-12-09
+Status: Draft · Last updated: 2026-12-11
 
 ## 1. Vision
 
@@ -49,7 +49,7 @@ Anyone with a house in mind, or a plan on paper, can produce a precise, beautifu
 - Roofs generated from footprint (gable, hip, shed, flat); stairs (straight, L, U)
 - Furniture/fixture library (a parametric starter catalog; glTF models imported as assets), drag and drop with snapping
 - PBR materials for walls, floors, surfaces; sun position; interior lights
-- Import v1: image/PDF underlay with scale calibration and trace tools; DXF linework with layer mapping; glTF/OBJ/FBX/STL as assets or reference
+- Import v1: image/PDF underlay with scale calibration and trace tools (done, M3 slice 1: [ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md)); DXF linework with layer mapping (done, M3 slice 2: [ADR 0011](../../../docs/decisions/0011-dxf-drawings-as-underlays.md)); glTF/OBJ/FBX/STL as assets or reference
 - Undo/redo, autosave, local project files
 - Export: glTF, OBJ, PNG render, PDF floor plan
 - Metric and imperial units

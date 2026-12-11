@@ -12,6 +12,10 @@ To change a decision, write a new ADR and mark the old one `Superseded by NNNN`.
 | [0005](0005-roofs-from-footprints-by-weighted-skeleton.md) | house-studio roofs follow their footprint, shaped by a weighted straight skeleton | Proposed |
 | [0006](0006-stairs-and-slab-openings.md)                   | house-studio stairs climb to the next level and cut openings by polygon booleans  | Proposed |
 | [0007](0007-materials-and-finishes.md)                     | house-studio materials are document entities; surfaces get finishes               | Proposed |
+| [0008](0008-furniture-from-a-parametric-catalog.md)        | house-studio furniture comes from a parametric catalog of code                    | Proposed |
+| [0009](0009-lighting-sun-sky-and-light-fittings.md)        | house-studio lighting: the site's sun and sky, and light fittings                 | Proposed |
+| [0010](0010-underlays-and-project-assets.md)               | house-studio underlays over images kept as content-addressed assets               | Proposed |
+| [0011](0011-dxf-drawings-as-underlays.md)                  | house-studio DXF drawings as underlays, with layer roles and walls found in them  | Proposed |
 
 ## Template
 

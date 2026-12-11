@@ -1,6 +1,6 @@
 # Portfolio roadmap
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ## Now
 
@@ -18,7 +18,8 @@ Last updated: 2026-12-10
 
   See the [Milestones](../products/house-studio/docs/MILESTONES.md#demo-run--2026-12-10).
 
-- **Next action:** M3, import v1 and exports: an image or PDF underlay to trace, DXF, imported furniture models, and glTF, OBJ, PNG and PDF exports. Friction left from the M1 and M2 demo runs is listed in the milestones.
+- **house-studio: M3 Import v1 and exports in progress.** Slice 1, underlays and tracing, done (2026-12-10): a plan photo, scan or PDF page dropped on the plan becomes an underlay on its level. Two clicks and a typed length set its scale; two more straighten or move it. The wall tool then snaps to the walls drawn in it (corners, junctions, ends and their thickness), found in its pixels with no ML. Pictures are kept as content-addressed assets beside the document and inside `.hsproj` files, and pdf.js renders PDF pages ([ADR 0010](decisions/0010-underlays-and-project-assets.md)). Slice 2, DXF import, done (2026-12-11): a DXF becomes an underlay in its own units, drawn exactly in the plan and 3D, with its layers listed to hide and to mark as walls, doors or windows (guessed from their names and remembered). The wall tool snaps exactly to its walls and lines, and Make walls builds its walls, doors and windows in one undo step. `@keystone/file-io` exists, with an ASCII DXF reader ([ADR 0011](decisions/0011-dxf-drawings-as-underlays.md)). See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-2-dxf-import--2026-12-11).
+- **Next action:** M3 slice 3, imported models: glTF/GLB, OBJ, FBX and STL as furniture or reference geometry, with user HDRI skies. Then glTF, OBJ, PNG and PDF exports, onboarding, and the M3 demo run. Friction left from the M1 and M2 demo runs is listed in the milestones.
 - Open decisions in [the PRD](../products/house-studio/docs/PRD.md#open-questions) still don't block M1.
 
 ## Next
@@ -41,5 +42,5 @@ Which shared packages each product is expected to use. Add a column per product.
 | `@keystone/engine-3d` | ✔ M0   | ✔            |
 | `@keystone/doc-model` | ✔ M0   | ✔            |
 | `@keystone/geometry`  | ✔ M1   | ✔            |
-| `@keystone/file-io`   | M3     | ✔            |
+| `@keystone/file-io`   | ✔ M3   | ✔            |
 | `@keystone/auth`      | M6     | M6           |

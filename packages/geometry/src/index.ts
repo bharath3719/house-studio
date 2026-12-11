@@ -13,6 +13,7 @@ export {
   normalize,
   normalizeAngle,
   perp,
+  rotate,
   scale,
   sub,
   type Vec2,

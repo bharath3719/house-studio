@@ -34,6 +34,10 @@ const paths = {
   chevronRight: "m9.5 6.5 5.5 5.5-5.5 5.5",
   sidebar: "M4 5h16v14H4zM9.5 5v14M6 8.5h1.5M6 11.5h1.5",
   sidebarClose: "M4 5h16v14H4zM9.5 5v14M16 9.5 13.5 12l2.5 2.5",
+  import: "M12 3.5v11M7.5 10 12 14.5 16.5 10M4 15.5v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3",
+  image: "M4 5h16v14H4zM4 16l4.5-4.5 3.5 3.5 2.5-2.5 5.5 5M15.2 8.8h.1",
+  ruler: "M3.5 16.5 16.5 3.5l4 4-13 13zM7 13l2 2M9.5 10.5l1.5 1.5M12 8l2 2M14.5 5.5l1.5 1.5",
+  move: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
 } as const;
 
 export type IconName = keyof typeof paths;

@@ -1,6 +1,6 @@
 # Architecture: `house-studio`
 
-Status: Draft · Last updated: 2026-12-10 · Stack per [ADR 0002](../../../docs/decisions/0002-web-first-typescript-threejs.md) · Plan view per [ADR 0003](../../../docs/decisions/0003-plan-view-svg-from-plan-model.md) · Wall types per [ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md) · Roofs per [ADR 0005](../../../docs/decisions/0005-roofs-from-footprints-by-weighted-skeleton.md) · Stairs per [ADR 0006](../../../docs/decisions/0006-stairs-and-slab-openings.md) · Materials per [ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md) · Furniture per [ADR 0008](../../../docs/decisions/0008-furniture-from-a-parametric-catalog.md) · Lighting per [ADR 0009](../../../docs/decisions/0009-lighting-sun-sky-and-light-fittings.md)
+Status: Draft · Last updated: 2026-12-11 · Stack per [ADR 0002](../../../docs/decisions/0002-web-first-typescript-threejs.md) · Plan view per [ADR 0003](../../../docs/decisions/0003-plan-view-svg-from-plan-model.md) · Wall types per [ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md) · Roofs per [ADR 0005](../../../docs/decisions/0005-roofs-from-footprints-by-weighted-skeleton.md) · Stairs per [ADR 0006](../../../docs/decisions/0006-stairs-and-slab-openings.md) · Materials per [ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md) · Furniture per [ADR 0008](../../../docs/decisions/0008-furniture-from-a-parametric-catalog.md) · Lighting per [ADR 0009](../../../docs/decisions/0009-lighting-sun-sky-and-light-fittings.md) · Underlays and assets per [ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md) · DXF drawings per [ADR 0011](../../../docs/decisions/0011-dxf-drawings-as-underlays.md)
 
 ## 1. The one rule
 
@@ -155,6 +155,21 @@ Design in [ADR 0009](../../../docs/decisions/0009-lighting-sun-sky-and-light-fit
 - **Light fittings:** furniture catalog items in a Lighting category with a `light` (point or downward spot, its place in the piece's frame for a size, lumens, kelvin). A piece's optional `light` overrides on/off, lumens and kelvin (`fittingLight`); the editor's `setFurnitureLight` keeps them in range. Ceiling fittings snap to a room's centre (`roomCentre`, `placeCeilingFitting`) and take their height off the floor from that room's ceiling (`ceilingElevation`), when placed, moved, swapped or resized. Scene sync adds each fitting's lamp (a `PointLight` or `SpotLight` with its candela in `userData`, no shadows, a reach from its intensity) and gives its opal glass a glowing material; lamp colours show halfway to white.
 - **View preference:** whether the 3D view shows the studio light or the sun is per browser (`loadSunlight`); the editor hands the viewport a `SunLighting` (direction, altitude, sky, exposure, whether lamps shine) or null.
 
+### Underlays
+
+Design in [ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md). Code: `domain/underlays.ts` (pure, unit-tested), `editor/trace.ts` (pure, unit-tested), `editor/underlayImages.ts`, `editor/underlayScene.ts`, `project/sniff.ts`, `project/importPicture.ts` and `project/pdf.ts`.
+
+- **Entity:** an `Underlay` (schema v12) stands on a level and stores its picture's `asset` id, its size in `pixels`, the plan `position` of its centre, `scale` (mm per pixel), `rotation` and `opacity`; a PDF page also stores `paper` (mm of paper per pixel), so the drawing scale is `scale / paper`. Underlays aren't elements and never become geometry. They aren't picked by clicks in a view: the Underlays panel selects them, and a selected one drags with the select tool and nudges.
+- **Import:** `sniff` reads a file's first bytes. `readPicture` keeps browser images as they are (shrinking only past 8192 px) and renders a PDF page with pdf.js at 300 dpi, asking for a page through `editor.pagePick`. `addUnderlay` stores the bytes as an asset first, then commits the underlay as one undo step.
+- **Calibration:** the underlay tool (no key; started from the panel, and Set scale right after an import) runs Set scale, Straighten and Move with two snapped clicks each. The editor's `calibrateUnderlay`, `straightenUnderlay`, `moveUnderlay`, `updateUnderlay`, `setUnderlayWidth` and `setUnderlayDrawingScale` validate and write them.
+- **Showing:** `UnderlayImages` loads each asset once into an object URL (the plan's SVG `<image>`), a bitmap of at most 4096 px (the 3D texture) and, when first traced, an ink map. `UnderlayScene` keeps a textured, unlit, see-through plane per underlay 4 mm above its level's floor, marked `helper` so picking passes through it. Only the active level's underlays show, unless hidden from the level bar (session state).
+- **Tracing:** `inkMap` separates ink from paper with Bradley's adaptive threshold and a closing, at most 3000 px on a side. `traceAt` finds the band of ink under the pointer from runs in 90 directions, fits its centreline through the middles of its cross-sections with a median thickness, and returns a corner (L, T from either wall, X), a free end or the nearest point on the centreline; two parallel thin lines make a hollow wall, and lone thin lines are ignored. `snapPoint` offers these with `trace` snaps (corners and ends after the model's endpoints, centrelines with points on walls), moving a corner onto a wall already drawn within half the traced thickness. The wall tool and the underlay tool ask for them.
+- **DXF drawings** (ADR 0011): code in `@keystone/file-io` (`parseDxf`), `domain/linework.ts` and `domain/drawingLayers.ts` (pure, unit-tested), `editor/underlayDrawings.ts`, `editor/drawingTrace.ts` and `project/importDrawing.ts`.
+  - An underlay with a `drawing` field (schema v13) shows a DXF kept as an asset. Its "pixels" are drawing units: `pixels` is the drawing's extent, `scale` mm per unit, and `drawing.origin` the drawing point at its top-left. `drawingToPlan` / `planToDrawing` map drawing points, and `localToPlan` / `planToLocal` map the drawing's local frame (mm from its middle, unturned), where analysis is done and cached.
+  - `drawing.hidden` lists hidden layers and `drawing.roles` marks layers as walls, doors or windows (guessed by `guessLayerRole`, remembered per browser by `rememberRole`). Change them only through `setDrawingLayer`, and units through `setUnderlayUnits`.
+  - `UnderlayDrawings` parses each asset once and gives the plan one SVG path (and text) per underlay, 3D one `LineSegments`, and snapping an analysis: a `LineworkIndex` of the shown linework and the walls `findWalls` finds on the wall layers (bands of parallel lines joined across door and window gaps and junctions, ends carried to the walls they meet). `traceLinework` offers those walls' corners, ends and centrelines and the linework's points, crossings and lines as `trace` snaps.
+  - `makeWallsFromDrawing` turns the found walls into walls, doors and windows in one transaction: split where they cross, turned so exteriors face out, skipping walls already drawn (their openings go onto those).
+
 ### Materials and finishes
 
 Design in [ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md). Code: `domain/materials.ts` and `domain/materialPatterns.ts` (pure, unit-tested), `editor/materialTextures.ts`.
@@ -203,7 +218,8 @@ Budget: < 50 ms from edit to updated frame for a typical edit. Hot paths can mov
 
 - **Commands:** every change is a command that produces forward and inverse patches (Immer-style). Undo/redo replays patches. Imports and multi-step tools commit as one command. Commit hooks let derived entities that must be stored (rooms) be updated inside the same command.
 - **Local-first:** the document lives in memory and persists continuously to OPFS/IndexedDB. Works offline.
-- **Project file:** `.hsproj`, a zip containing `document.json`, embedded assets, underlays and thumbnails. Versioned schema with migrations.
+- **Assets** (ADR 0010): binary files the document refers to (underlay pictures and DXF drawings today; models and HDRIs later) live beside it in an `AssetStore` from `@keystone/doc-model`, named by the SHA-256 of their bytes, in OPFS `assets/` behind a memory cache. They're immutable, so undo never touches them; they're written before the commit that refers to them, and unused ones older than an hour are swept when a session starts.
+- **Project file:** `.hsproj`, a zip containing `document.json` and an `assets/<id>` entry for each asset the document uses (listed in the manifest; already-compressed images stored as they are, drawings deflated); thumbnails later. Versioned schema with migrations.
 - **Cloud (M6):** projects sync to the backend; version history is snapshots plus patch logs.
 
 ## 8. Collaboration (M6)
@@ -221,7 +237,7 @@ Importers, exporters, element generators and tools register through typed interf
 | Scene management, camera rigs, picking, gizmos (`engine-3d`)             | Walls, openings, rooms, roofs, stairs (`src/domain`)       |
 | Polygons, booleans, extrusion, triangulation, snapping math (`geometry`) | Join solver, roof generators, plan-drawing generator       |
 | Document store, commands, undo, CRDT adapter (`doc-model`)               | House schema and migrations                                |
-| Importer registry, generic parsers (`file-io`)                           | Semantic interpretation (DXF layers → walls, IFC → native) |
+| Generic parsers (`file-io`: DXF today), importer registry later          | Semantic interpretation (DXF layers → walls, IFC → native) |
 | Design system (`ui`)                                                     | Editor layout, tool palettes, inspectors                   |
 
 ## 11. Testing and quality gates

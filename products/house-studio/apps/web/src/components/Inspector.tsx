@@ -4,6 +4,7 @@ import {
   ColorInput,
   CommitInput,
   Field,
+  Icon,
   Kbd,
   Panel,
   Segmented,
@@ -24,6 +25,7 @@ import {
   isRoof,
   isRoom,
   isStair,
+  isUnderlay,
   isWall,
   MAX_ROOF_PITCH,
   MIN_BLOCK_SIZE,
@@ -50,6 +52,7 @@ import {
   type RoomEntity,
   type StairEntity,
   type StairShape,
+  type UnderlayEntity,
   type Vec3,
   type WallEntity,
   type WallJustify,
@@ -57,7 +60,17 @@ import {
   type WallSide,
   type WallTypeEntity,
 } from "../domain/schema";
+import {
+  DRAWING_UNITS,
+  drawingScale,
+  isDrawingUnderlay,
+  normalizeTurn,
+  underlaySize,
+  unitsOfScale,
+  type DrawingUnderlay,
+} from "../domain/underlays";
 import { wallAngle, wallLength } from "../domain/walls";
+import type { UnderlayStep } from "../editor/tools";
 import type { Editor } from "../editor/Editor";
 import { useEditor } from "../editor/context";
 import { gapSides } from "../editor/openingPlacement";
@@ -126,7 +139,17 @@ export function Inspector() {
   const elements = selection.map((id) => editor.store.get(id)).filter(isElement);
   const rooms = selection.map((id) => editor.store.get(id)).filter(isRoom);
   const dims = selection.map((id) => editor.store.get(id)).filter(isDimension);
+  const underlays = selection.map((id) => editor.store.get(id)).filter(isUnderlay);
 
+  // An underlay stays selected while tracing over it, but the drawing tool's settings matter more then.
+  const tracing = tool !== "select" && tool !== "underlay";
+  if (underlays.length && !elements.length && !rooms.length && !dims.length && !tracing) {
+    return underlays.length === 1 ? (
+      <UnderlayInspector underlay={underlays[0]!} />
+    ) : (
+      <UnderlaysInspector count={underlays.length} />
+    );
+  }
   if (dims.length && !elements.length && !rooms.length) {
     return dims.length === 1 ? (
       <DimensionInspector dim={dims[0]!} />
@@ -1843,6 +1866,356 @@ function LevelInspector({ level }: { level: LevelEntity }) {
   );
 }
 
+const UNDERLAY_STEPS: readonly {
+  step: UnderlayStep;
+  label: string;
+  icon: "ruler" | "rotate" | "move";
+  title: string;
+}[] = [
+  {
+    step: "scale",
+    label: "Set scale",
+    icon: "ruler",
+    title: "Click the two ends of a length you know, then type it",
+  },
+  {
+    step: "straighten",
+    label: "Straighten",
+    icon: "rotate",
+    title: "Click two points on a line that should be level or plumb",
+  },
+  {
+    step: "move",
+    label: "Move",
+    icon: "move",
+    title: "Click a point on the underlay, then where it belongs",
+  },
+];
+
+/** Reads a drawing scale typed as `1:50`, `1/50` or `50`. */
+function readDrawingScale(text: string): number | null {
+  const match = /^\s*(?:1\s*[:/]\s*)?(\d+(?:\.\d+)?)\s*$/.exec(text);
+  const n = match ? parseFloat(match[1]!) : NaN;
+  return n >= 1 && n <= 100_000 ? n : null;
+}
+
+function UnderlayInspector({ underlay }: { underlay: UnderlayEntity }) {
+  const editor = useEditor();
+  useSignal(editor.images.version);
+  useSignal(editor.drawings.version);
+  const units = editor.units;
+  const [width, height] = underlaySize(underlay);
+  const ratio = drawingScale(underlay);
+  const task = editor.underlayTask();
+  const working = task?.id === underlay.id ? task : null;
+  const missing = editor.underlayStatus(underlay) === "missing";
+  const drawing = isDrawingUnderlay(underlay) ? underlay : null;
+  const parsed = drawing ? editor.drawings.drawing(drawing.asset) : null;
+  return (
+    <Panel title="Underlay">
+      <Field label="Name">
+        {(id) => (
+          <CommitInput
+            id={id}
+            testId="underlay-name"
+            value={underlay.name}
+            onCommit={(text) => editor.updateUnderlay(underlay.id, { name: text }, "Rename underlay")}
+          />
+        )}
+      </Field>
+      <Field label="Opacity">
+        {(id) => (
+          <input
+            id={id}
+            type="range"
+            className="inspector__range"
+            data-testid="underlay-opacity"
+            min={10}
+            max={100}
+            step={5}
+            value={Math.round(underlay.opacity * 100)}
+            onChange={(e) =>
+              editor.updateUnderlay(
+                underlay.id,
+                { opacity: Number(e.currentTarget.value) / 100 },
+                "Change underlay opacity",
+                `underlay-opacity:${underlay.id}`,
+              )
+            }
+          />
+        )}
+      </Field>
+      <Field label="Width">
+        {(id) => (
+          <CommitInput
+            id={id}
+            testId="underlay-width"
+            value={formatLength(width, units)}
+            onCommit={(text) => {
+              const mm = readLength(text, units, 1);
+              return mm !== null && editor.setUnderlayWidth(underlay.id, mm);
+            }}
+          />
+        )}
+      </Field>
+      {drawing ? (
+        <Field label="Units">
+          {(id) => (
+            <Select
+              id={id}
+              testId="underlay-units"
+              value={unitsOfScale(drawing.scale)?.id ?? ""}
+              placeholder="Calibrated"
+              options={DRAWING_UNITS.map((u) => ({ value: u.id, label: u.name }))}
+              onChange={(value) => {
+                const unit = DRAWING_UNITS.find((u) => u.id === value);
+                if (unit) editor.setUnderlayUnits(drawing.id, unit.mm);
+              }}
+            />
+          )}
+        </Field>
+      ) : null}
+      {ratio !== null ? (
+        <Field label="Drawing scale">
+          {(id) => (
+            <CommitInput
+              id={id}
+              testId="underlay-drawing-scale"
+              value={`1:${trimRatio(ratio)}`}
+              onCommit={(text) => {
+                const n = readDrawingScale(text);
+                return n !== null && editor.setUnderlayDrawingScale(underlay.id, n);
+              }}
+            />
+          )}
+        </Field>
+      ) : null}
+      <Field label="Rotation">
+        {(id) => (
+          <CommitInput
+            id={id}
+            testId="underlay-rotation"
+            value={formatAngle(normalizeTurn(underlay.rotation))}
+            onCommit={(text) => {
+              const radians = parseAngle(text);
+              return (
+                radians !== null &&
+                editor.updateUnderlay(underlay.id, { rotation: normalizeTurn(radians) }, "Turn underlay")
+              );
+            }}
+          />
+        )}
+      </Field>
+      <dl className="facts">
+        <dt>Size</dt>
+        <dd data-testid="underlay-size">
+          {formatLength(width, units)} × {formatLength(height, units)}
+        </dd>
+        {drawing ? (
+          <>
+            <dt>Drawing</dt>
+            <dd data-testid="underlay-drawing">
+              {missing
+                ? "Missing"
+                : parsed
+                  ? `DXF${parsed.units ? `, ${parsed.units.name}` : ", no units given"}`
+                  : "Loading…"}
+            </dd>
+          </>
+        ) : (
+          <>
+            <dt>Picture</dt>
+            <dd>{missing ? "Missing" : `${underlay.pixels[0]} × ${underlay.pixels[1]} px`}</dd>
+          </>
+        )}
+      </dl>
+      <div className="inspector__actions">
+        {UNDERLAY_STEPS.map(({ step, label, icon, title }) => (
+          <Button
+            key={step}
+            icon={icon}
+            title={title}
+            variant={working?.step === step ? "primary" : "default"}
+            aria-pressed={working?.step === step}
+            data-testid={`underlay-${step}`}
+            onClick={() => editor.startUnderlayStep(underlay.id, step)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {working ? (
+        <p className="inspector__hint" data-testid="underlay-task">
+          {editor.activeTool.hint}
+        </p>
+      ) : (
+        <p className="inspector__hint">
+          {missing
+            ? drawing
+              ? "This drawing isn't in this browser, or can't be read. Open the project file that has it, or import the DXF again."
+              : "This underlay's picture isn't in this browser. Open the project file that has it, or import the picture again."
+            : drawing
+              ? "The wall tool snaps exactly to the drawing: its walls' centrelines, corners and thickness, and any point or crossing of its lines."
+              : "Set scale with a length you know, then trace: the wall tool snaps to the drawing's walls, their corners and their thickness. Drag the underlay to move it."}
+        </p>
+      )}
+      {drawing && parsed ? <DrawingLayers underlay={drawing} /> : null}
+      <div>
+        <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
+          Delete underlay
+        </Button>
+      </div>
+    </Panel>
+  );
+}
+
+const ROLE_OPTIONS = [
+  { value: "none", label: "Lines" },
+  { value: "walls", label: "Walls" },
+  { value: "doors", label: "Doors" },
+  { value: "windows", label: "Windows" },
+] as const;
+
+/**
+ * A drawing's layers (ADR 0011): each can be hidden, and marked as drawing walls, doors or windows, which
+ * Make walls builds from. Roles start from the layers' names, or what was chosen for those names before.
+ */
+function DrawingLayers({ underlay }: { underlay: DrawingUnderlay }) {
+  const editor = useEditor();
+  const parsed = editor.drawings.drawing(underlay.asset);
+  if (!parsed) return null;
+  const hidden = new Set(underlay.drawing.hidden);
+  const layers = parsed.layers.filter((l) => l.count).sort((a, b) => a.name.localeCompare(b.name));
+  const walls = layers.filter((l) => underlay.drawing.roles[l.name] === "walls" && !hidden.has(l.name));
+  return (
+    <>
+      <h4 className="inspector__subhead">Layers</h4>
+      <ul className="drawing-layers" data-testid="drawing-layers">
+        {layers.map((layer) => (
+          <li
+            key={layer.name}
+            className="drawing-layers__item"
+            data-testid="drawing-layer"
+            data-name={layer.name}
+          >
+            <label
+              className="drawing-layers__name"
+              title={`${layer.count} object${layer.count === 1 ? "" : "s"}`}
+            >
+              <input
+                type="checkbox"
+                checked={!hidden.has(layer.name)}
+                data-testid="drawing-layer-shown"
+                onChange={(e) =>
+                  editor.setDrawingLayer(underlay.id, layer.name, { shown: e.currentTarget.checked })
+                }
+              />
+              <span className="drawing-layers__swatch" style={{ background: layer.color }} />
+              <span className="drawing-layers__label">{layer.name}</span>
+            </label>
+            <Select
+              ariaLabel={`What ${layer.name} draws`}
+              testId="drawing-layer-role"
+              value={underlay.drawing.roles[layer.name] ?? "none"}
+              options={[...ROLE_OPTIONS]}
+              onChange={(value) =>
+                editor.setDrawingLayer(underlay.id, layer.name, { role: value === "none" ? null : value })
+              }
+            />
+          </li>
+        ))}
+      </ul>
+      <div>
+        <Button
+          variant="primary"
+          icon="wall"
+          data-testid="underlay-make-walls"
+          title="Builds walls, doors and windows from the drawing on this underlay's level, as one undo step"
+          onClick={() => editor.makeWallsFromDrawing(underlay.id)}
+        >
+          Make walls
+        </Button>
+      </div>
+      <p className="inspector__hint">
+        {walls.length
+          ? `Walls come from ${walls.map((l) => l.name).join(", ")}, with doors and windows where the drawing shows them.`
+          : "No layer is marked Walls, so walls come from every shown layer. Mark the wall layers for a cleaner result."}
+      </p>
+    </>
+  );
+}
+
+/** A drawing scale's ratio without needless decimals: 100, 62.5. */
+function trimRatio(n: number): string {
+  return String(Math.round(n * 10) / 10);
+}
+
+function UnderlaysInspector({ count }: { count: number }) {
+  const editor = useEditor();
+  return (
+    <Panel title={`${count} underlays`}>
+      <div>
+        <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
+          Delete {count} underlays
+        </Button>
+      </div>
+    </Panel>
+  );
+}
+
+/** The active level's underlays, to select one, and the way to import more. */
+function UnderlaysPanel() {
+  const editor = useEditor();
+  const importing = useSignal(editor.importing);
+  const underlays = editor.underlays();
+  return (
+    <Panel title="Underlays">
+      {underlays.length ? (
+        <ul className="underlay-list" data-testid="underlay-list">
+          {underlays.map((u) => {
+            const ratio = drawingScale(u);
+            return (
+              <li key={u.id}>
+                <button
+                  type="button"
+                  className="underlay-list__item"
+                  data-testid="underlay-item"
+                  onClick={() => editor.select([u.id])}
+                >
+                  <Icon name={u.drawing ? "layers" : "image"} size={14} />
+                  <span className="underlay-list__name">{u.name}</span>
+                  <span className="underlay-list__meta">
+                    {u.drawing
+                      ? "DXF"
+                      : ratio !== null
+                        ? `1:${trimRatio(ratio)}`
+                        : formatLength(underlaySize(u)[0], editor.units)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="inspector__hint">
+          Trace an existing plan: import a picture, PDF or DXF of it, or drop or paste one on the view. It
+          sits under this level, and walls drawn over it snap to its walls.
+        </p>
+      )}
+      <div>
+        <Button
+          icon="import"
+          disabled={importing}
+          data-testid="import-underlay-panel"
+          onClick={() => void editor.importFromFile()}
+        >
+          {importing ? "Importing…" : "Import picture, PDF or DXF"}
+        </Button>
+      </div>
+    </Panel>
+  );
+}
+
 function ProjectInspector() {
   const editor = useEditor();
   const walls = editor.walls();
@@ -1859,6 +2232,7 @@ function ProjectInspector() {
   return (
     <>
       <LevelInspector level={editor.level} />
+      <UnderlaysPanel />
       <Panel title="Project">
         <dl className="facts">
           <dt>Levels</dt>
@@ -1920,6 +2294,7 @@ function ProjectInspector() {
           <li>
             <Kbd>B</Kbd> Block tool, then click the ground
           </li>
+          <li>Drop or paste a floor plan picture or PDF on the view to trace over it</li>
           <li>
             <Kbd>V</Kbd> Select; drag to move, drag wall ends to reshape
           </li>

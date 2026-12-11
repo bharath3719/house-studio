@@ -35,7 +35,9 @@ export function ViewportOverlays() {
     <>
       <LevelBar />
       {state.showPerf ? <PerfOverlay /> : null}
-      {empty ? <div className="viewport__hint">{emptyHint(state.tool)}</div> : null}
+      {empty && state.tool !== "underlay" ? (
+        <div className="viewport__hint">{emptyHint(state.tool, underlayKind(editor.shownUnderlays()))}</div>
+      ) : null}
       {notice ? (
         <div
           key={notice.id}
@@ -49,8 +51,18 @@ export function ViewportOverlays() {
   );
 }
 
-function emptyHint(tool: string) {
-  if (tool === "wall") return "Click to place the first corner, then each corner in turn";
+/** What the active level's shown underlays are: none, pictures, or a CAD drawing among them. */
+function underlayKind(underlays: readonly { drawing?: unknown }[]): "none" | "picture" | "drawing" {
+  if (!underlays.length) return "none";
+  return underlays.some((u) => u.drawing) ? "drawing" : "picture";
+}
+
+function emptyHint(tool: string, kind: "none" | "picture" | "drawing") {
+  const underlay = kind !== "none";
+  if (tool === "wall")
+    return underlay
+      ? "Click the plan's corners in turn: points snap to its walls, corners and ends"
+      : "Click to place the first corner, then each corner in turn";
   if (tool === "block") return "Click the ground to place a block";
   if (tool === "dimension") return "Click two points, then where the dimension line goes";
   if (tool === "furniture") return "Click to place the chosen piece, or drag one in from the catalog";
@@ -66,9 +78,23 @@ function emptyHint(tool: string) {
         Roofs go over walls that enclose rooms. Press <Kbd>L</Kbd> to draw some first
       </>
     );
+  if (kind === "drawing")
+    return (
+      <>
+        Make walls in the underlay&apos;s panel builds the drawing&apos;s walls, or press <Kbd>L</Kbd> to
+        trace them
+      </>
+    );
+  if (underlay)
+    return (
+      <>
+        Press <Kbd>L</Kbd> and click the plan&apos;s corners to trace its walls
+      </>
+    );
   return (
     <>
-      Press <Kbd>L</Kbd> to draw walls, then <Kbd>O</Kbd> for doors and <Kbd>N</Kbd> for windows
+      Press <Kbd>L</Kbd> to draw walls, then <Kbd>O</Kbd> for doors and <Kbd>N</Kbd> for windows. To trace an
+      existing plan, drop its picture, PDF or DXF here
     </>
   );
 }

@@ -1,6 +1,6 @@
 # Import pipeline: `house-studio`
 
-Status: Draft · Last updated: 2026-12-01
+Status: Draft · Last updated: 2026-12-11
 
 ## 1. Goal
 
@@ -69,6 +69,24 @@ Robust, always-available path that also becomes the correction tool for M4:
 - Place an image/PDF/DXF as an **underlay** on a level, set opacity, rotate, and **calibrate scale** with two points and a known length.
 - **Trace tools** snap to underlay edges and DXF linework: click along walls, auto-detect thickness from parallel lines.
 - **DXF layer mapping:** "layer A-WALL → walls, A-DOOR → doors", remembered per user.
+
+**Status (2026-12-10):** image and PDF underlays, calibration and tracing are in ([ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md), M3 slice 1):
+
+- Pictures are kept as content-addressed assets beside the document and in `.hsproj` files.
+- A PDF page is rendered once at 300 dpi and keeps its paper size, so its drawing scale can be typed.
+- Set scale (two clicks and a typed length), Straighten and Move calibrate an underlay.
+- The wall tool snaps to the drawn walls' corners, junctions, ends and centrelines, found in the picture's pixels with the drawn thickness shown. Hollow walls drawn as two lines count.
+- HEIC and TIFF are refused for now, since browsers can't decode them.
+- This path is a direct editor command, not yet an `Importer` (§7), and runs on the main thread.
+
+**Status (2026-12-11):** DXF import is in ([ADR 0011](../../../docs/decisions/0011-dxf-drawings-as-underlays.md), M3 slice 2):
+
+- A DXF is kept as it is, as an asset, and shown by an underlay in its own units (from `$INSUNITS`, or guessed from its size and fixed in the panel). Drawings in the same coordinates line up with each other.
+- Generic parsing is in `@keystone/file-io` (ASCII DXF; binary DXF is refused with a reason). Parsing runs on the main thread when a drawing is imported or first shown.
+- Layers can be hidden, and each can be marked as drawing walls, doors or windows. Roles are guessed from layer names (AIA names and plain words in several languages) and the ones chosen are remembered per browser.
+- The wall tool snaps exactly to the walls found in the linework (centreline corners, ends, centrelines, with their thickness) and to the drawing's points, crossings and lines.
+- **Make walls** builds the walls found on the wall layers, with their doors and windows, on the underlay's level as one undo step.
+- Blocks aren't turned into assets yet (furniture comes with slice 3's model import).
 
 ## 6. Large files, safety and privacy
 

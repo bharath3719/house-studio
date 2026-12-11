@@ -286,8 +286,8 @@ describe("light fittings", () => {
 });
 
 describe("schema v11", () => {
-  it("is version 11 and upgrades v10 documents unchanged", () => {
-    expect(HOUSE_SCHEMA.version).toBe(11);
+  it("is version 11 or later and upgrades v10 documents unchanged", () => {
+    expect(HOUSE_SCHEMA.version).toBeGreaterThanOrEqual(11);
     const doc = { format: "house-studio/document", version: 10, entities: [{ id: "x", kind: "Block" }] };
     expect(HOUSE_SCHEMA.migrations?.[10]?.(doc as never)).toEqual(doc);
   });

@@ -32,6 +32,7 @@ import { openingNamePrefix, openingType, type OpeningCategory } from "../domain/
 import { blockFootprint } from "../domain/planDrawing";
 import { roofGeometry, roofMesh, type RoofShapeName } from "../domain/roofs";
 import { stairGeometry, stairMesh, stairRise } from "../domain/stairs";
+import { underlayContains } from "../domain/underlays";
 import {
   createBlock,
   createDimension,
@@ -43,6 +44,7 @@ import {
   isOpening,
   isRoof,
   isRoom,
+  isUnderlay,
   isWall,
   MIN_WALL_LENGTH,
   nextName,
@@ -52,6 +54,7 @@ import {
   type HouseEntity,
   type OpeningEntity,
   type StairShape,
+  type UnderlayEntity,
   type Vec3,
   type WallEntity,
   type WallJustify,
@@ -83,7 +86,17 @@ import type { DimOverlay } from "./overlay";
 import type { SnapResult } from "./snapping";
 
 export type ToolId =
-  "select" | "wall" | "block" | "door" | "window" | "dimension" | "roof" | "stair" | "paint" | "furniture";
+  | "select"
+  | "wall"
+  | "block"
+  | "door"
+  | "window"
+  | "dimension"
+  | "roof"
+  | "stair"
+  | "paint"
+  | "furniture"
+  | "underlay";
 
 export interface ToolPointer {
   clientX: number;
@@ -269,6 +282,16 @@ interface FurnitureDrag {
   tx: Transaction<HouseEntity> | null;
 }
 
+/** Dragging the selected underlay by a press inside it where nothing else could be dragged. */
+interface UnderlayDrag {
+  kind: "underlay";
+  startX: number;
+  startY: number;
+  underlay: UnderlayEntity;
+  start: Vec2;
+  tx: Transaction<HouseEntity> | null;
+}
+
 /** Sliding a door or window along its wall. */
 interface OpeningDrag {
   kind: "opening";
@@ -288,7 +311,8 @@ export class SelectTool implements Tool {
   readonly cursor = "default";
   readonly hint =
     "Click to select (click a floor for its room, a roof for the roof) · Drag to move (Shift: 100 mm steps, Alt: free) · Drag a door or window along its wall · Drag a wall's end handle to reshape · Drag a dimension to move its line · Drag empty space to orbit (pan in the plan) · Right-drag to pan";
-  private drag: MoveDrag | EndpointDrag | OpeningDrag | DimensionDrag | FurnitureDrag | null = null;
+  private drag: MoveDrag | EndpointDrag | OpeningDrag | DimensionDrag | FurnitureDrag | UnderlayDrag | null =
+    null;
 
   constructor(private readonly editor: Editor) {}
 
@@ -325,8 +349,16 @@ export class SelectTool implements Tool {
     const hit = this.editor.pick(p.clientX, p.clientY);
     const entity = hit ? store.get(hit.id) : undefined;
     // Rooms and roofs are selected by a click (see onClick): they follow the walls, so dragging on
-    // one orbits like empty space.
-    if (!hit || !(isElement(entity) || isDimension(entity)) || isRoof(entity)) return false;
+    // one orbits like empty space, or moves the selected underlay if the press is on it.
+    if (!hit || !(isElement(entity) || isDimension(entity)) || isRoof(entity)) {
+      const ground = this.editor.groundAt(p.clientX, p.clientY, this.editor.elevation);
+      const at: Vec2 | null = ground ? [ground[0], ground[1]] : null;
+      const underlay =
+        at && !p.shift ? this.editor.selectedUnderlays().find((u) => underlayContains(u, at)) : null;
+      if (!underlay || !at) return false;
+      this.drag = { kind: "underlay", startX: p.clientX, startY: p.clientY, underlay, start: at, tx: null };
+      return true;
+    }
 
     if (p.shift) {
       this.editor.toggleSelected(hit.id);
@@ -426,8 +458,20 @@ export class SelectTool implements Tool {
               ? "Move dimension"
               : drag.kind === "furniture"
                 ? `Move ${drag.piece.name}`
-                : this.moveLabel(drag),
+                : drag.kind === "underlay"
+                  ? "Move underlay"
+                  : this.moveLabel(drag),
       );
+    }
+    if (drag.kind === "underlay") {
+      const ground = this.editor.groundAt(p.clientX, p.clientY, this.editor.elevation);
+      if (!ground) return;
+      const step = moveStep(p);
+      const [x, y] = drag.underlay.position;
+      drag.tx.update(drag.underlay.id, {
+        position: [x + snap(ground[0] - drag.start[0], step), y + snap(ground[1] - drag.start[1], step)],
+      });
+      return;
     }
     if (drag.kind === "furniture") {
       const ground = this.editor.groundAt(p.clientX, p.clientY, this.editor.elevation);
@@ -514,9 +558,14 @@ export class SelectTool implements Tool {
     });
   }
 
-  onDragEnd(): void {
+  onDragEnd(p: ToolPointer): void {
     const drag = this.drag;
     this.drag = null;
+    // A press on the selected underlay that didn't move is a click on what's there.
+    if (drag?.kind === "underlay" && !drag.tx) {
+      this.onClick(p);
+      return;
+    }
     if (drag?.kind === "endpoint" || drag?.kind === "opening") this.editor.overlay.set(null);
     if (!drag?.tx) return;
     if (drag.kind === "move" || drag.kind === "endpoint")
@@ -1368,6 +1417,7 @@ export class WallTool implements Tool {
       walls,
       points: chain ? [chain.start, ...under] : under,
       anchor: chain?.anchor ?? null,
+      trace: true,
     });
   }
 
@@ -1812,5 +1862,259 @@ export class DimensionTool implements Tool {
           }
         : null,
     );
+  }
+}
+
+/** What the underlay tool does with its two clicks (ADR 0010). */
+export type UnderlayStep = "scale" | "straighten" | "move";
+
+const UNDERLAY_HINTS: Record<UnderlayStep, readonly [string, string]> = {
+  scale: [
+    "Set scale: click one end of a length you know, such as a wall or a dimension line · Esc: stop",
+    "Set scale: click the other end · Backspace: back · Esc: stop",
+  ],
+  straighten: [
+    "Straighten: click a point on a line that should be level or plumb · Esc: stop",
+    "Straighten: click another point along that line · Backspace: back · Esc: stop",
+  ],
+  move: [
+    "Move: click a point on the underlay, such as a corner · Esc: stop",
+    "Move: click where that point belongs · Backspace: back · Esc: stop",
+  ],
+};
+
+/**
+ * Sets an underlay's scale, straightens it or moves it, with two clicks each (ADR 0010).
+ *
+ * - Set scale: click the two ends of a length you know, type the length, Enter. The underlay scales about
+ *   the first click.
+ * - Straighten: click two points along a line that should be level or plumb; the underlay turns about the
+ *   first so the line lies on the nearest axis. It stays still until then, so both clicks can snap onto
+ *   the line.
+ * - Move: click a point on the underlay, then where it belongs; the underlay follows the pointer.
+ *
+ * Points snap to walls already drawn and, except where the underlay itself is moving, to walls drawn in
+ * the underlays. When done, or on Esc, the select tool comes back with the underlay selected.
+ */
+export class UnderlayTool implements Tool {
+  readonly id = "underlay";
+  readonly cursor = "crosshair";
+  private target: string | null = null;
+  private step: UnderlayStep = "scale";
+  private first: Vec2 | null = null;
+  /** Set scale: the second end, while waiting for the typed length. */
+  private second: Vec2 | null = null;
+  private typed = "";
+  private typedInvalid = false;
+  private pointer: ToolPointer | null = null;
+  private snapped: SnapResult | null = null;
+  /** Straighten and Move: the underlay following the pointer between the clicks, and where it started. */
+  private tx: Transaction<HouseEntity> | null = null;
+  private start: UnderlayEntity | null = null;
+
+  constructor(private readonly editor: Editor) {}
+
+  get hint(): string {
+    if (this.step === "scale" && this.second)
+      return "Set scale: type the real length of that line, then Enter (e.g. 3.6m or 12' 6\") · Backspace: back · Esc: stop";
+    return UNDERLAY_HINTS[this.step][this.first ? 1 : 0];
+  }
+
+  /** The underlay being worked on and what's being done to it. */
+  get task(): { id: string; step: UnderlayStep; stage: "first" | "second" | "length" } | null {
+    if (!this.target) return null;
+    return {
+      id: this.target,
+      step: this.step,
+      stage: this.second ? "length" : this.first ? "second" : "first",
+    };
+  }
+
+  /** Starts a step on an underlay; the editor switches to this tool. */
+  begin(id: string, step: UnderlayStep): void {
+    this.cancelPreview();
+    this.target = id;
+    this.step = step;
+    this.first = null;
+    this.second = null;
+    this.typed = "";
+    this.typedInvalid = false;
+  }
+
+  deactivate(): void {
+    this.cancelPreview();
+    this.target = null;
+    this.first = null;
+    this.second = null;
+    this.typed = "";
+    this.pointer = null;
+    this.snapped = null;
+    this.editor.overlay.set(null);
+  }
+
+  onHover(p: ToolPointer | null): void {
+    this.pointer = p;
+    this.snapped = p ? this.snap(p) : null;
+    this.preview();
+    this.update();
+  }
+
+  onClick(p: ToolPointer): void {
+    const underlay = this.underlay();
+    if (!underlay) {
+      this.done();
+      return;
+    }
+    const s = this.snap(p);
+    if (!s) return;
+    if (!this.first) {
+      this.first = s.point;
+      if (this.step === "move") {
+        this.start = underlay;
+        this.tx = this.editor.store.begin("Move underlay");
+      }
+      this.refresh();
+      return;
+    }
+    if (this.step === "scale") {
+      if (this.second) return;
+      if (distance(this.first, s.point) < 1) return;
+      this.second = s.point;
+      this.refresh();
+      return;
+    }
+    if (this.step === "straighten") {
+      if (!this.editor.straightenUnderlay(underlay.id, this.first, s.point)) return;
+      this.done();
+      return;
+    }
+    // Move: the preview shows where it goes; commit it.
+    this.preview(s.point);
+    const tx = this.tx;
+    this.tx = null;
+    this.start = null;
+    if (tx) tx.commit();
+    this.done();
+  }
+
+  onKeyDown(e: KeyboardEvent): boolean {
+    if (!this.target || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const { key } = e;
+    if (this.step === "scale" && this.second) {
+      if (key === "Enter") this.applyLength();
+      else if (key === "Backspace") {
+        if (this.typed) this.setTyped(this.typed.slice(0, -1));
+        else this.undoStep();
+      } else if (key.length === 1) this.setTyped(this.typed + key);
+      else return false;
+      return true;
+    }
+    // Never let Backspace or Delete fall through to deleting the selection: that's the underlay itself.
+    if (key === "Backspace" || key === "Delete") {
+      this.undoStep();
+      return true;
+    }
+    return false;
+  }
+
+  cancel(): boolean {
+    if (!this.target) return false;
+    this.cancelPreview();
+    this.done();
+    return true;
+  }
+
+  undoStep(): boolean {
+    if (this.typed) {
+      this.setTyped("");
+      return true;
+    }
+    if (this.second) {
+      this.second = null;
+    } else if (this.first) {
+      this.cancelPreview();
+      this.first = null;
+    } else return false;
+    this.refresh();
+    return true;
+  }
+
+  private underlay() {
+    const u = this.target ? this.editor.store.get(this.target) : undefined;
+    return isUnderlay(u) ? u : null;
+  }
+
+  private snap(p: ToolPointer): SnapResult | null {
+    // The underlay can't be traced while it's following the pointer.
+    const moving = this.first !== null && this.step === "move";
+    return this.editor.snapAt(p, { walls: this.editor.levelWalls(), trace: !moving });
+  }
+
+  /** Move: puts the underlay where the second click at `to` would. */
+  private preview(to: Vec2 | null = this.snapped?.point ?? null): void {
+    const tx = this.tx;
+    const first = this.first;
+    const before = this.start;
+    if (!tx || !first || !to || !before) return;
+    tx.update(before.id, { position: add(before.position, sub(to, first)) });
+  }
+
+  private cancelPreview(): void {
+    const tx = this.tx;
+    this.tx = null;
+    this.start = null;
+    tx?.cancel();
+  }
+
+  private setTyped(text: string): void {
+    this.typed = text;
+    this.typedInvalid = false;
+    this.update();
+  }
+
+  private applyLength(): void {
+    const length = parseLength(this.typed, this.editor.units);
+    const id = this.target;
+    if (!id || !this.first || !this.second || length === null || !(length > 0)) {
+      this.typedInvalid = true;
+      this.update();
+      return;
+    }
+    if (!this.editor.calibrateUnderlay(id, this.first, this.second, length)) {
+      this.typedInvalid = true;
+      this.update();
+      return;
+    }
+    this.done();
+  }
+
+  /** Back to the select tool, with the underlay selected. */
+  private done(): void {
+    const id = this.target;
+    this.target = null;
+    this.editor.setTool("select");
+    if (id && this.editor.store.has(id)) this.editor.select([id]);
+  }
+
+  private refresh(): void {
+    this.editor.refreshTool();
+    this.update();
+  }
+
+  private update(): void {
+    const s = this.snapped;
+    const from = this.first;
+    const to = this.second ?? s?.point ?? null;
+    const typing = this.second !== null;
+    this.editor.overlay.set({
+      marker: !typing && s ? { point: s.point, kind: s.kind, label: s.label, z: s.z } : null,
+      guides: !typing && s ? s.guides : [],
+      segment:
+        from && to && this.step !== "move"
+          ? { from, to, typed: typing ? this.typed : null, invalid: this.typedInvalid }
+          : from && to
+            ? { from, to, typed: null, invalid: false }
+            : null,
+    });
   }
 }
