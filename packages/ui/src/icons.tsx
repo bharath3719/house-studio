@@ -1,5 +1,6 @@
 const paths = {
-  logo: "M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6",
+  // A wall corner with a door swinging in it: the plan symbol everyone reads as "building".
+  logo: "M4 20V4h16M4 12h8a8 8 0 0 1-8 8",
   cursor: "M5 3.5 19.5 10l-6.3 2.2L11 18.5z",
   wall: "M3 5.5h18v13H3zM3 9.8h18M3 14.2h18M8 5.5v4.3M15 5.5v4.3M11.5 9.8v4.4M6 14.2v4.3M17 14.2v4.3",
   cube: "M12 2.8 3.8 7.3v9.4l8.2 4.5 8.2-4.5V7.3zM3.8 7.3 12 11.8l8.2-4.5M12 11.8v9.4",
@@ -43,6 +44,7 @@ const paths = {
   keyboard: "M3 6.5h18v11H3zM6.5 10h1M10 10h1M13.5 10h1M17 10h1M7.5 14h9",
   shield: "M12 3.5 4.5 6.5V12c0 4.2 3.2 7.6 7.5 8.5 4.3-.9 7.5-4.3 7.5-8.5V6.5z",
   check: "m5 12.5 4.5 4.5L19 7.5",
+  menu: "M4 7h16M4 12h16M4 17h16",
 } as const;
 
 export type IconName = keyof typeof paths;

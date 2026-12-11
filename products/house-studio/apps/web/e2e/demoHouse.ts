@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { setUnits } from "./units";
 
 /**
  * The demo house, drawn the way a person would in the plan, with the person's actions counted (clicks,
@@ -106,7 +107,7 @@ export class Demo {
 export async function openEditor(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("viewport")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
-  await page.getByRole("radio", { name: "m", exact: true }).click();
+  await setUnits(page, "metric");
 }
 
 /** The rooms of the demo house, by level, on the walls' reference lines. */
@@ -180,7 +181,7 @@ export async function drawM1House(demo: Demo) {
   await demo.key("Escape");
 
   await demo.projectFacts();
-  await expect(page.getByTestId("wall-count")).toHaveText("8 · 57500 mm");
+  await expect(page.getByTestId("wall-count")).toHaveText("8 · 57.5 m");
   await expect(page.getByTestId("level-rooms")).toHaveText("5 · 71.8 m²");
   await expect(page.getByTestId("door-count")).toHaveText("5");
   await expect(page.getByTestId("window-count")).toHaveText("8");
@@ -252,7 +253,7 @@ export async function drawM1House(demo: Demo) {
   await demo.projectFacts();
   await expect(count).toHaveText("43 objects");
   await expect(page.getByTestId("level-count")).toHaveText("2");
-  await expect(page.getByTestId("wall-count")).toHaveText("17 · 120800 mm");
+  await expect(page.getByTestId("wall-count")).toHaveText("17 · 120.8 m");
   await expect(page.getByTestId("room-count")).toHaveText("11 · 142.8 m²");
   await expect(page.getByTestId("door-count")).toHaveText("10");
   await expect(page.getByTestId("window-count")).toHaveText("16");

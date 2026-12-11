@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setUnits } from "./units";
 
 type TestHook = {
   houseStudioTest: {
@@ -11,7 +12,7 @@ async function openEditor(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("viewport")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
   // The default follows the browser locale; pin it so typed lengths and readouts are stable.
-  await page.getByRole("radio", { name: "m", exact: true }).click();
+  await setUnits(page, "metric");
 }
 
 async function showView(page: Page, name: "Plan" | "3D" | "Split") {

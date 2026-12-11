@@ -5,10 +5,10 @@ import {
   CommitInput,
   Field,
   Icon,
-  Kbd,
   Panel,
   Segmented,
   Select,
+  ToolButton,
 } from "@keystone/ui";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -93,12 +93,6 @@ const JUSTIFY_OPTIONS = [
   { value: "center", label: "Centre", title: "The drawn line is the wall's centreline" },
   { value: "right", label: "Right", title: "The drawn line is the wall's right face" },
 ] as const satisfies readonly { value: WallJustify; label: string; title: string }[];
-
-const UNIT_HINT = (
-  <p className="inspector__hint">
-    Type any unit: <code>1.2m</code>, <code>120cm</code>, <code>4&apos; 6&quot;</code>
-  </p>
-);
 
 const ROOF_SHAPES = [
   { value: "hip", label: "Hip", title: "Every edge slopes up to the ridge" },
@@ -235,17 +229,21 @@ export function Inspector() {
     ].filter(Boolean);
     const deletable = elements.length + dims.length;
     return (
-      <Panel title="Selection">
+      <Panel
+        title="Selection"
+        actions={
+          <ToolButton
+            small
+            icon="trash"
+            label={`Delete ${deletable} ${deletable === 1 ? "item" : "items"}`}
+            onClick={() => editor.deleteSelection()}
+          />
+        }
+      >
         <p className="inspector__text">
           {elements.length} {elements.length === 1 ? "object" : "objects"}
-          {extras.length ? ` and ${extras.join(" and ")}` : ""} selected. Drag any of the objects to move them
-          together.
+          {extras.length ? ` and ${extras.join(" and ")}` : ""}
         </p>
-        <div>
-          <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
-            Delete {deletable} {deletable === 1 ? "item" : "items"}
-          </Button>
-        </div>
       </Panel>
     );
   }
@@ -262,7 +260,10 @@ function WallInspector({ wall }: { wall: WallEntity }) {
   const editor = useEditor();
   const units = editor.units;
   return (
-    <Panel title="Wall">
+    <Panel
+      title="Wall"
+      actions={<ToolButton small icon="trash" label="Delete wall" onClick={() => editor.deleteSelection()} />}
+    >
       <Field label="Name">
         {(id) => (
           <CommitInput
@@ -309,10 +310,6 @@ function WallInspector({ wall }: { wall: WallEntity }) {
         )}
       </Field>
       <WallTypeFields walls={[wall]} />
-      {UNIT_HINT}
-      <p className="inspector__hint">
-        Drag the square handles at the wall&apos;s ends to reshape it. Doors and windows in it move with it.
-      </p>
     </Panel>
   );
 }
@@ -359,7 +356,12 @@ function OpeningInspector({ opening }: { opening: OpeningEntity }) {
   );
 
   return (
-    <Panel title={type.name}>
+    <Panel
+      title={type.name}
+      actions={
+        <ToolButton small icon="trash" label={`Delete ${noun}`} onClick={() => editor.deleteSelection()} />
+      }
+    >
       {conflict ? (
         <p className="inspector__warning" role="status" data-testid="opening-conflict">
           This {noun} doesn&apos;t fit in its wall here, so no hole is cut. Make it narrower or move it.
@@ -418,16 +420,6 @@ function OpeningInspector({ opening }: { opening: OpeningEntity }) {
           {swings ? "Open other way" : "Measure other face"}
         </Button>
       </div>
-      <p className="inspector__hint">
-        Gaps run along the wall face to the nearest corner, wall or opening, as seen from the side{" "}
-        {swings ? "it opens to" : "it was placed from"}. Drag the {noun} to slide it along its wall.
-      </p>
-      {UNIT_HINT}
-      <div>
-        <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
-          Delete {noun}
-        </Button>
-      </div>
     </Panel>
   );
 }
@@ -468,20 +460,6 @@ function OpeningToolInspector({ category }: { category: OpeningCategory }) {
         <Field label="Width">{sizeField("width", "tool-opening-width", MIN_OPENING_SIZE)}</Field>
         <Field label="Height">{sizeField("height", "tool-opening-height", MIN_OPENING_SIZE)}</Field>
         <Field label="Sill height">{sizeField("sill", "tool-opening-sill", 0)}</Field>
-        {UNIT_HINT}
-      </Panel>
-      <Panel title={`Placing ${plural}`}>
-        <ul className="shortcuts">
-          <li>Hover a wall to preview, click to place</li>
-          <li>Snaps to the middle between corners, or to round distances from the nearer one</li>
-          <li>
-            Type a distance from the nearer corner and press <Kbd>Enter</Kbd>, e.g. <code>600</code>
-          </li>
-          {category === "door" ? <li>Doors open towards the side of the wall you point at</li> : null}
-          <li>
-            <Kbd>Alt</Kbd> turns snapping off, <Kbd>Esc</Kbd> finishes
-          </li>
-        </ul>
       </Panel>
     </>
   );
@@ -569,18 +547,22 @@ function WallsInspector({ walls }: { walls: WallEntity[] }) {
   const editor = useEditor();
   const total = walls.reduce((sum, w) => sum + wallLength(w), 0);
   return (
-    <Panel title={`${walls.length} walls`}>
+    <Panel
+      title={`${walls.length} walls`}
+      actions={
+        <ToolButton
+          small
+          icon="trash"
+          label={`Delete ${walls.length} walls`}
+          onClick={() => editor.deleteSelection()}
+        />
+      }
+    >
       <dl className="facts">
         <dt>Total length</dt>
         <dd data-testid="walls-total-length">{formatLength(total, editor.units)}</dd>
       </dl>
       <WallTypeFields walls={walls} />
-      {UNIT_HINT}
-      <div>
-        <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
-          Delete {walls.length} walls
-        </Button>
-      </div>
     </Panel>
   );
 }
@@ -609,9 +591,7 @@ function WallLayersPanel({ walls }: { walls: readonly WallEntity[] }) {
   if (!type) {
     return (
       <Panel title="Layers" actions={flip}>
-        <p className="inspector__text">
-          The selected walls are of different types. Pick one type above to edit its layers.
-        </p>
+        <p className="inspector__text">Mixed types: pick one above to edit its layers.</p>
       </Panel>
     );
   }
@@ -632,9 +612,8 @@ function WallLayersPanel({ walls }: { walls: readonly WallEntity[] }) {
       <LayerList type={type} units={units} caption="Exterior first" onChange={setLayers} />
       <p className="inspector__hint" data-testid="wall-type-usage">
         {usage === 1
-          ? "Changes apply to this wall only: it's the only one of this type."
-          : `Changes apply to all ${usage} walls of this type.`}{" "}
-        Editing a wall&apos;s thickness above makes a variant just for it.
+          ? "This wall is the only one of this type."
+          : `Changes apply to all ${usage} walls of this type.`}
       </p>
       <div>
         <Button
@@ -878,18 +857,6 @@ function finishFields(editor: Editor, items: readonly Finishable[]): FinishField
   }
 }
 
-const FINISH_HINTS: Record<Finishable["kind"], string> = {
-  Wall: "A face shows its room’s wall finish, else its wall type’s outer layer, unless it’s set here.",
-  Room: "Walls finishes every wall face in the room; a face set on its own wall keeps that.",
-  Roof: "The covering is on the roof’s top and eaves; the gable walls under it keep the walls’ finish.",
-  Stair: "Treads, risers and landings all take the stair’s finish.",
-  Furniture:
-    "Each piece shows its catalog finishes unless they’re set here; metal and glass parts keep theirs.",
-};
-
-const MODEL_FINISH_HINT =
-  "An imported model shows its own materials and textures until one is set here; a material set here is laid true to scale.";
-
 /** The surfaces of the selected walls, rooms, roof or stair and what they're finished with. */
 function FinishesPanel({ items }: { items: readonly Finishable[] }) {
   const editor = useEditor();
@@ -902,12 +869,6 @@ function FinishesPanel({ items }: { items: readonly Finishable[] }) {
           <FinishField key={f.testId} {...f} />
         ))}
       </div>
-      <p className="inspector__hint">
-        {items.every((e) => e.kind === "Furniture" && furnitureItem(e.item).model)
-          ? MODEL_FINISH_HINT
-          : FINISH_HINTS[items[0]!.kind]}{" "}
-        Or press <Kbd>K</Kbd> and click surfaces to paint them.
-      </p>
     </Panel>
   );
 }
@@ -926,9 +887,7 @@ function PaintToolInspector() {
           <span>{material.name}</span>
         </div>
         <p className="inspector__text paint-target" data-testid="paint-target">
-          {target
-            ? `Click to paint ${target.label}.`
-            : "Point at a wall face, floor, roof, stair or piece of furniture."}
+          {target ? `Click to paint ${target.label}` : "Point at a surface to paint it"}
         </p>
         <MaterialGrid
           value={id}
@@ -936,20 +895,6 @@ function PaintToolInspector() {
           testId="paint-grid"
           onPick={(next) => editor.setPaintMaterial(next)}
         />
-      </Panel>
-      <Panel title="Painting">
-        <ul className="shortcuts">
-          <li>Click a wall face, floor, roof, stair or piece of furniture to finish it</li>
-          <li>
-            <Kbd>Shift</Kbd>-click a wall to paint every wall in the room it faces
-          </li>
-          <li>
-            <Kbd>Alt</Kbd>-click to pick up a surface’s material
-          </li>
-          <li>
-            <Kbd>Esc</Kbd> finishes
-          </li>
-        </ul>
       </Panel>
     </>
   );
@@ -1000,7 +945,6 @@ function WallToolInspector() {
             />
           )}
         </Field>
-        {UNIT_HINT}
         {type ? (
           <LayerList
             type={type}
@@ -1012,24 +956,6 @@ function WallToolInspector() {
             }
           />
         ) : null}
-      </Panel>
-      <Panel title="Drawing walls">
-        <ul className="shortcuts">
-          <li>Click to place each corner; click the first corner to close the room</li>
-          <li>
-            Type a length and press <Kbd>Enter</Kbd>, e.g. <code>3.6m</code> or <code>4000&lt;90</code> for an
-            angle
-          </li>
-          <li>
-            <Kbd>Shift</Kbd> locks 15° steps, <Kbd>Alt</Kbd> turns snapping off
-          </li>
-          <li>
-            <Kbd>Backspace</Kbd> removes the last corner
-          </li>
-          <li>
-            Double-click, <Kbd>Enter</Kbd> or <Kbd>Esc</Kbd> finishes
-          </li>
-        </ul>
       </Panel>
     </>
   );
@@ -1079,7 +1005,17 @@ function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) 
   };
   const elevation = common(pieces.map((f) => f.elevation));
   return (
-    <Panel title={single ? "Furniture" : `${pieces.length} pieces of furniture`}>
+    <Panel
+      title={single ? "Furniture" : `${pieces.length} pieces of furniture`}
+      actions={
+        <ToolButton
+          small
+          icon="trash"
+          label={single ? "Delete furniture" : `Delete ${pieces.length} pieces`}
+          onClick={() => editor.deleteSelection()}
+        />
+      }
+    >
       {single ? (
         <Field label="Name">
           {(id) => (
@@ -1179,16 +1115,6 @@ function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) 
           Turn
         </Button>
       </div>
-      {UNIT_HINT}
-      <p className="inspector__hint">
-        {reference
-          ? "Reference geometry: it stays where it’s put, never stands against walls and can go below the floor."
-          : imported
-            ? "An imported model stretches to the size it’s given. Drag a piece to move it; near a wall it stands against it."
-            : single && furnitureItem(single.item).mount === "ceiling"
-              ? "Hangs from the ceiling: it goes to the middle of a room, and keeps to the ceiling as it moves."
-              : "Parts follow the size: a wider sofa gets more seat, not thicker arms. Drag a piece to move it; near a wall it stands against it."}
-      </p>
     </Panel>
   );
 }
@@ -1261,7 +1187,7 @@ function ModelPanel({ pieces }: { pieces: readonly FurnitureEntity[] }) {
       <p className="inspector__hint">
         {count > 1
           ? `These settings change all ${count} pieces of ${model.name}.`
-          : "If it comes in the wrong size or lying down, its file uses other units or another up axis: set them here."}
+          : "Wrong size, or lying down? Set its units or up axis."}
       </p>
     </Panel>
   );
@@ -1285,7 +1211,12 @@ function BlockInspector({ block }: { block: BlockEntity }) {
   });
 
   return (
-    <Panel title="Block">
+    <Panel
+      title="Block"
+      actions={
+        <ToolButton small icon="trash" label="Delete block" onClick={() => editor.deleteSelection()} />
+      }
+    >
       <Field label="Name">
         {(id) => (
           <CommitInput
@@ -1345,7 +1276,6 @@ function BlockInspector({ block }: { block: BlockEntity }) {
           />
         )}
       </Field>
-      {UNIT_HINT}
     </Panel>
   );
 }
@@ -1375,7 +1305,12 @@ function RoofInspector({ roof }: { roof: RoofEntity }) {
     );
   return (
     <>
-      <Panel title="Roof">
+      <Panel
+        title="Roof"
+        actions={
+          <ToolButton small icon="trash" label="Delete roof" onClick={() => editor.deleteSelection()} />
+        }
+      >
         <Field label="Name">
           {(id) => (
             <CommitInput
@@ -1450,11 +1385,6 @@ function RoofInspector({ roof }: { roof: RoofEntity }) {
             can&apos;t fold the eaves over. Try another shape or a smaller overhang.
           </p>
         )}
-        {UNIT_HINT}
-        <p className="inspector__hint">
-          The roof follows the walls under it. Its base height is where its underside meets the outside of the
-          walls; the top is measured from the level&apos;s floor.
-        </p>
       </Panel>
       <Panel title="Edges">
         <ol className="roof-edges" data-testid="roof-edges">
@@ -1479,7 +1409,6 @@ function RoofInspector({ roof }: { roof: RoofEntity }) {
             );
           })}
         </ol>
-        <p className="inspector__hint">Edges run anticlockwise round the roof, from its first corner.</p>
       </Panel>
     </>
   );
@@ -1534,17 +1463,6 @@ function RoofToolInspector() {
         ) : null}
         <Field label="Overhang">{lengthField("overhang", 0, "tool-roof-overhang")}</Field>
         <Field label="Thickness">{lengthField("thickness", MIN_ROOF_THICKNESS, "tool-roof-thickness")}</Field>
-        {UNIT_HINT}
-      </Panel>
-      <Panel title="Adding roofs">
-        <ul className="shortcuts">
-          <li>Click inside a house to roof everything its outside walls enclose</li>
-          <li>The roof sits on the walls and follows them when they move</li>
-          <li>Change the shape, turn the ridge or make any edge a gable in the inspector after</li>
-          <li>
-            <Kbd>Esc</Kbd> finishes
-          </li>
-        </ul>
       </Panel>
     </>
   );
@@ -1591,7 +1509,12 @@ function StairInspector({ stair }: { stair: StairEntity }) {
       />
     );
   return (
-    <Panel title="Stair">
+    <Panel
+      title="Stair"
+      actions={
+        <ToolButton small icon="trash" label="Delete stair" onClick={() => editor.deleteSelection()} />
+      }
+    >
       <Field label="Name">
         {(id) => (
           <CommitInput
@@ -1708,11 +1631,6 @@ function StairInspector({ stair }: { stair: StairEntity }) {
           ) : null}
         </div>
       ) : null}
-      {UNIT_HINT}
-      <p className="inspector__hint">
-        It climbs to the floor of the level above, cutting its footprint out of that floor. Drag it to move
-        it; the arrow keys nudge it.
-      </p>
     </Panel>
   );
 }
@@ -1750,17 +1668,6 @@ function StairToolInspector() {
         <Field label="Width">{lengthField("width", MIN_STAIR_WIDTH, "tool-stair-width")}</Field>
         <Field label="Going">{lengthField("going", MIN_STAIR_GOING, "tool-stair-going")}</Field>
         {settings.shape === "U" ? <Field label="Gap">{lengthField("gap", 0, "tool-stair-gap")}</Field> : null}
-        {UNIT_HINT}
-      </Panel>
-      <Panel title="Adding stairs">
-        <ul className="shortcuts">
-          <li>Click where the stair starts, then the way it goes up</li>
-          <li>An L or U turns where you click; it lies on the side away from walls</li>
-          <li>Risers are worked out to reach the floor of the level above, which opens over the stair</li>
-          <li>
-            <Kbd>Esc</Kbd> cancels the stair being placed
-          </li>
-        </ul>
       </Panel>
     </>
   );
@@ -1779,7 +1686,12 @@ function DimensionInspector({ dim }: { dim: DimensionEntity }) {
   const units = editor.units;
   const geometry = editor.dimensionGeometries().find((g) => g.dim.id === dim.id)?.geometry;
   return (
-    <Panel title="Dimension">
+    <Panel
+      title="Dimension"
+      actions={
+        <ToolButton small icon="trash" label="Delete dimension" onClick={() => editor.deleteSelection()} />
+      }
+    >
       <dl className="facts">
         <dt>Length</dt>
         <dd data-testid="dimension-length">{geometry ? formatLength(geometry.value, units) : "–"}</dd>
@@ -1788,15 +1700,6 @@ function DimensionInspector({ dim }: { dim: DimensionEntity }) {
         <dt>Angle</dt>
         <dd>{formatAngle(normalizeDegrees(dim.angle))}</dd>
       </dl>
-      <div>
-        <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
-          Delete dimension
-        </Button>
-      </div>
-      <p className="inspector__hint">
-        Ends placed on wall corners, faces or door and window edges stay attached and follow them as walls
-        change. Drag the dimension to move its line.
-      </p>
     </Panel>
   );
 }
@@ -1804,12 +1707,18 @@ function DimensionInspector({ dim }: { dim: DimensionEntity }) {
 function DimensionsInspector({ count }: { count: number }) {
   const editor = useEditor();
   return (
-    <Panel title={`${count} dimensions`}>
-      <div>
-        <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
-          Delete {count} dimensions
-        </Button>
-      </div>
+    <Panel
+      title={`${count} dimensions`}
+      actions={
+        <ToolButton
+          small
+          icon="trash"
+          label={`Delete ${count} dimensions`}
+          onClick={() => editor.deleteSelection()}
+        />
+      }
+    >
+      {null}
     </Panel>
   );
 }
@@ -1848,11 +1757,6 @@ function RoomInspector({ room }: { room: RoomEntity }) {
         <dd>{level?.name ?? "–"}</dd>
       </dl>
       <CeilingField rooms={[room]} />
-      {UNIT_HINT}
-      <p className="inspector__hint">
-        Rooms follow the walls around them: move a wall and the room changes with it. Add a wall across a room
-        to split it, or delete one to merge two rooms. Double-click a room&apos;s label to rename it.
-      </p>
     </Panel>
   );
 }
@@ -1867,7 +1771,6 @@ function RoomsInspector({ rooms }: { rooms: RoomEntity[] }) {
         <dd data-testid="rooms-area">{formatArea(area, editor.units)}</dd>
       </dl>
       <CeilingField rooms={rooms} />
-      {UNIT_HINT}
     </Panel>
   );
 }
@@ -1912,7 +1815,19 @@ function LevelInspector({ level }: { level: LevelEntity }) {
       return editor.updateLevel(level.id, { [field]: mm }, label);
     };
   return (
-    <Panel title="Level">
+    <Panel
+      title="Level"
+      actions={
+        <ToolButton
+          small
+          icon="trash"
+          label={levels.length < 2 ? "A project needs a level" : "Delete level"}
+          disabled={levels.length < 2}
+          testId="delete-level"
+          onClick={() => editor.deleteLevel(level.id)}
+        />
+      }
+    >
       <Field label="Name">
         {(id) => (
           <CommitInput
@@ -1960,21 +1875,6 @@ function LevelInspector({ level }: { level: LevelEntity }) {
           {rooms.length ? ` · ${formatArea(area, units)}` : ""}
         </dd>
       </dl>
-      <p className="inspector__hint">
-        Changing where a level&apos;s floor is, or its height, moves the levels above it too.
-      </p>
-      <div>
-        <Button
-          variant="danger"
-          icon="trash"
-          disabled={levels.length < 2}
-          title={levels.length < 2 ? "A project needs at least one level" : undefined}
-          data-testid="delete-level"
-          onClick={() => editor.deleteLevel(level.id)}
-        >
-          Delete level and its contents
-        </Button>
-      </div>
     </Panel>
   );
 }
@@ -2025,7 +1925,12 @@ function UnderlayInspector({ underlay }: { underlay: UnderlayEntity }) {
   const drawing = isDrawingUnderlay(underlay) ? underlay : null;
   const parsed = drawing ? editor.drawings.drawing(drawing.asset) : null;
   return (
-    <Panel title="Underlay">
+    <Panel
+      title="Underlay"
+      actions={
+        <ToolButton small icon="trash" label="Delete underlay" onClick={() => editor.deleteSelection()} />
+      }
+    >
       <Field label="Name">
         {(id) => (
           <CommitInput
@@ -2159,25 +2064,16 @@ function UnderlayInspector({ underlay }: { underlay: UnderlayEntity }) {
       </div>
       {working ? (
         <p className="inspector__hint" data-testid="underlay-task">
-          {editor.activeTool.hint}
+          {editor.activeTool.hint.step}
         </p>
-      ) : (
-        <p className="inspector__hint">
-          {missing
-            ? drawing
-              ? "This drawing isn't in this browser, or can't be read. Open the project file that has it, or import the DXF again."
-              : "This underlay's picture isn't in this browser. Open the project file that has it, or import the picture again."
-            : drawing
-              ? "The wall tool snaps exactly to the drawing: its walls' centrelines, corners and thickness, and any point or crossing of its lines."
-              : "Set scale with a length you know, then trace: the wall tool snaps to the drawing's walls, their corners and their thickness. Drag the underlay to move it."}
+      ) : missing ? (
+        <p className="inspector__warning" role="status">
+          {drawing
+            ? "This drawing isn't in this browser. Open the project file that has it, or import the DXF again."
+            : "This picture isn't in this browser. Open the project file that has it, or import it again."}
         </p>
-      )}
+      ) : null}
       {drawing && parsed ? <DrawingLayers underlay={drawing} /> : null}
-      <div>
-        <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
-          Delete underlay
-        </Button>
-      </div>
     </Panel>
   );
 }
@@ -2251,8 +2147,8 @@ function DrawingLayers({ underlay }: { underlay: DrawingUnderlay }) {
       </div>
       <p className="inspector__hint">
         {walls.length
-          ? `Walls come from ${walls.map((l) => l.name).join(", ")}, with doors and windows where the drawing shows them.`
-          : "No layer is marked Walls, so walls come from every shown layer. Mark the wall layers for a cleaner result."}
+          ? `Walls from ${walls.map((l) => l.name).join(", ")}`
+          : "No layer marked Walls: every shown layer is used"}
       </p>
     </>
   );
@@ -2266,12 +2162,18 @@ function trimRatio(n: number): string {
 function UnderlaysInspector({ count }: { count: number }) {
   const editor = useEditor();
   return (
-    <Panel title={`${count} underlays`}>
-      <div>
-        <Button variant="danger" icon="trash" onClick={() => editor.deleteSelection()}>
-          Delete {count} underlays
-        </Button>
-      </div>
+    <Panel
+      title={`${count} underlays`}
+      actions={
+        <ToolButton
+          small
+          icon="trash"
+          label={`Delete ${count} underlays`}
+          onClick={() => editor.deleteSelection()}
+        />
+      }
+    >
+      {null}
     </Panel>
   );
 }
@@ -2311,8 +2213,7 @@ function UnderlaysPanel() {
         </ul>
       ) : (
         <p className="inspector__hint">
-          Trace an existing plan: import a picture, PDF or DXF of it, or drop or paste one on the view. It
-          sits under this level, and walls drawn over it snap to its walls.
+          A plan to trace over: a picture, PDF or DXF. Or drop one on the view.
         </p>
       )}
       <div>
@@ -2322,11 +2223,21 @@ function UnderlaysPanel() {
           data-testid="import-underlay-panel"
           onClick={() => void editor.importFromFile()}
         >
-          {importing ? "Importing…" : "Import picture, PDF or DXF"}
+          {importing ? "Importing…" : "Import plan"}
         </Button>
       </div>
     </Panel>
   );
+}
+
+const UNIT_OPTIONS = [
+  { value: "metric", label: "Metric" },
+  { value: "imperial", label: "Imperial" },
+] as const satisfies readonly { value: UnitSystem; label: string }[];
+
+/** A total run of walls in the unit a person would say: metres, or feet and inches. */
+function formatRun(mm: number, units: UnitSystem): string {
+  return units === "metric" ? `${(mm / 1000).toFixed(1)} m` : formatLength(mm, units);
 }
 
 function ProjectInspector() {
@@ -2358,7 +2269,7 @@ function ProjectInspector() {
           <dt>Walls</dt>
           <dd data-testid="wall-count">
             {walls.length}
-            {walls.length ? ` · ${formatLength(totalLength, editor.units)}` : ""}
+            {walls.length ? ` · ${formatRun(totalLength, editor.units)}` : ""}
           </dd>
           <dt>Doors</dt>
           <dd data-testid="door-count">{doors}</dd>
@@ -2370,84 +2281,26 @@ function ProjectInspector() {
           <dd data-testid="stair-count">{stairs}</dd>
           <dt>Furniture</dt>
           <dd data-testid="furniture-count">{furniture}</dd>
-          <dt>Blocks</dt>
-          <dd>{blocks}</dd>
-          <dt>Units</dt>
-          <dd>{editor.units === "metric" ? "Metric" : "Imperial"}</dd>
-          <dt>Autosave</dt>
-          <dd>{editor.storageName === "memory" ? "Unavailable" : "This browser"}</dd>
-          <dt>Renderer</dt>
-          <dd>{editor.backend}</dd>
+          {blocks ? (
+            <>
+              <dt>Blocks</dt>
+              <dd>{blocks}</dd>
+            </>
+          ) : null}
         </dl>
+        <Field label="Units">
+          {() => (
+            <Segmented
+              label="Units"
+              testId="project-units"
+              value={editor.units}
+              options={UNIT_OPTIONS}
+              onChange={(unitSystem) => editor.updateProject({ unitSystem }, "Change units")}
+            />
+          )}
+        </Field>
       </Panel>
       <SunPanel />
-      <Panel title="Controls">
-        <ul className="shortcuts">
-          <li>
-            <Kbd>L</Kbd> Wall tool: click corners, type exact lengths
-          </li>
-          <li>
-            <Kbd>O</Kbd> Door, <Kbd>N</Kbd> Window: click a wall to place
-          </li>
-          <li>
-            <Kbd>M</Kbd> Dimension: click two points, then place the line
-          </li>
-          <li>
-            <Kbd>R</Kbd> Roof: click inside a house
-          </li>
-          <li>
-            <Kbd>T</Kbd> Stair: click its foot, then the way it goes up
-          </li>
-          <li>
-            <Kbd>K</Kbd> Paint: click surfaces to finish them
-          </li>
-          <li>
-            <Kbd>I</Kbd> Furniture: pick a piece, click or drag it in; <Kbd>Space</Kbd> turns it
-          </li>
-          <li>
-            <Kbd>B</Kbd> Block tool, then click the ground
-          </li>
-          <li>Drop or paste a floor plan picture or PDF on the view to trace over it</li>
-          <li>
-            <Kbd>V</Kbd> Select; drag to move, drag wall ends to reshape
-          </li>
-          <li>
-            <Kbd>W</Kbd>
-            <Kbd>A</Kbd>
-            <Kbd>S</Kbd>
-            <Kbd>D</Kbd> Move the view, <Kbd>Q</Kbd> <Kbd>E</Kbd> down and up (<Kbd>Shift</Kbd> faster)
-          </li>
-          <li>
-            The button at the top of the tool rail lists every wall, door, window, roof and stair type, and
-            the furniture catalog
-          </li>
-          <li>
-            <Kbd>←</Kbd>
-            <Kbd>→</Kbd>
-            <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd> Nudge 100 mm (<Kbd>Shift</Kbd> 10 mm)
-          </li>
-          <li>
-            <Kbd>Ctrl</Kbd>+<Kbd>Z</Kbd> Undo, <Kbd>Ctrl</Kbd>+<Kbd>Shift</Kbd>+<Kbd>Z</Kbd> Redo
-          </li>
-          <li>
-            <Kbd>F</Kbd> Zoom to fit
-          </li>
-          <li>
-            <Kbd>P</Kbd> Plan or 3D view
-          </li>
-          <li>
-            <Kbd>PgUp</Kbd>
-            <Kbd>PgDn</Kbd> Level up or down
-          </li>
-          <li>
-            The sun button in the top bar lights the 3D view with the site&apos;s sun and sky; drag the time
-            along the bar under it
-          </li>
-          <li>Click a floor to select its room, a roof to select the roof</li>
-          <li>Drag to orbit (pan in the plan), right-drag to pan, scroll to zoom</li>
-        </ul>
-      </Panel>
     </>
   );
 }

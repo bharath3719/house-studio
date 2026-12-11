@@ -41,6 +41,8 @@ export interface ToolButtonProps {
   active?: boolean;
   disabled?: boolean;
   showLabel?: boolean;
+  /** A compact button, e.g. for a panel header's actions. */
+  small?: boolean;
   onClick: () => void;
   testId?: string;
 }
@@ -52,6 +54,7 @@ export function ToolButton({
   active,
   disabled,
   showLabel,
+  small,
   onClick,
   testId,
 }: ToolButtonProps) {
@@ -59,7 +62,7 @@ export function ToolButton({
     <button
       type="button"
       data-testid={testId}
-      className={`ui-tool${active ? " is-active" : ""}${showLabel ? " ui-tool--labelled" : ""}`}
+      className={`ui-tool${active ? " is-active" : ""}${showLabel ? " ui-tool--labelled" : ""}${small ? " ui-tool--small" : ""}`}
       aria-label={label}
       aria-pressed={active}
       aria-keyshortcuts={shortcut}
@@ -67,7 +70,7 @@ export function ToolButton({
       disabled={disabled}
       onClick={onClick}
     >
-      <Icon name={icon} />
+      <Icon name={icon} size={small ? 16 : 18} />
       {showLabel ? <span className="ui-tool__label">{label}</span> : null}
     </button>
   );

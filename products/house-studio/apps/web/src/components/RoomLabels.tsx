@@ -37,7 +37,9 @@ export function RoomLabels({ view }: { view: EditorView }) {
   ]);
   const seen = view.inSight(points);
   return (
-    <div className={`room-labels${inert ? " room-labels--inert" : ""}`}>
+    <div
+      className={`room-labels${inert ? " room-labels--inert" : ""}${view === editor.planView ? " room-labels--plan" : ""}`}
+    >
       {rooms.map((room, i) => {
         if (!seen[i]) return null;
         const s = view.toScreen(points[i]!);

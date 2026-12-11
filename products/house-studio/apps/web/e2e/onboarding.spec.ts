@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setUnits } from "./units";
 import { Demo } from "./demoHouse";
 
 /**
@@ -14,7 +15,7 @@ const ready = async (page: Page) =>
 async function openSeen(page: Page) {
   await page.goto("/");
   await ready(page);
-  await page.getByRole("radio", { name: "m", exact: true }).click();
+  await setUnits(page, "metric");
 }
 
 test.describe("a first visit", () => {
@@ -74,7 +75,7 @@ test.describe("a first visit", () => {
     await expect(page.getByTestId("tool-wall")).toHaveAttribute("aria-pressed", "true");
 
     // Four walls make a room: two steps at once.
-    await page.getByRole("radio", { name: "m", exact: true }).click();
+    await setUnits(page, "metric");
     await page.getByRole("radio", { name: "Plan", exact: true }).click();
     await demo.click(0, 0);
     for (const segment of ["6m<0", "4m<90", "6m<180", "4m<270"]) await demo.enter(segment);

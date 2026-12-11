@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setUnits } from "./units";
 
 type TestHook = {
   houseStudioTest: { toPlan: (x: number, y: number) => { x: number; y: number } };
@@ -8,7 +9,7 @@ async function openEditor(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("viewport")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
   // The default follows the browser locale; pin it so typed lengths and readouts are stable.
-  await page.getByRole("radio", { name: "m", exact: true }).click();
+  await setUnits(page, "metric");
 }
 
 /** Clicks a plan point (mm) in the plan view. */

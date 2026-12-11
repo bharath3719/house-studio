@@ -1,4 +1,5 @@
 export { Icon, type IconName, type IconProps } from "./icons";
+export { Menu, type MenuAction, type MenuEntry, type MenuProps } from "./menu";
 export {
   AppShell,
   Kbd,

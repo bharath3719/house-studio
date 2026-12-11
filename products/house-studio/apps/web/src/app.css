@@ -3,27 +3,27 @@
 /* Plan drawing colours: dark walls on paper in light mode, light walls on charcoal in dark mode. */
 :root {
   --plan-bg: #fbfaf8;
-  --plan-grid: rgba(27, 33, 48, 0.06);
-  --plan-grid-major: rgba(27, 33, 48, 0.12);
-  --plan-wall: #2a2e35;
-  --plan-line: #3a3f48;
-  --plan-thin: #6b7280;
+  --plan-grid: rgba(0, 0, 0, 0.06);
+  --plan-grid-major: rgba(0, 0, 0, 0.12);
+  --plan-wall: #2a2a29;
+  --plan-line: #3b3b39;
+  --plan-thin: #72726d;
   --plan-room: #f1ece3;
   --plan-block: #e4e1da;
   --plan-furniture: #f6f4f0;
-  --plan-under: rgba(27, 33, 48, 0.28);
+  --plan-under: rgba(0, 0, 0, 0.28);
   --plan-glass: #5b8fb8;
   --plan-hidden: rgba(255, 255, 255, 0.75);
   --plan-frame: #ffffff;
-  --plan-dim: #3a3f48;
-  --plan-layer-line: #4b505a;
+  --plan-dim: #3b3b39;
+  --plan-layer-line: #50504c;
   --plan-finish: #f3f0ea;
   --plan-brick-bg: #ecc9b8;
   --plan-brick-line: #9a4d35;
   --plan-blockwork-bg: #dedbd4;
-  --plan-blockwork-line: #6a6e75;
+  --plan-blockwork-line: #6e6e6a;
   --plan-concrete-bg: #d6d4cf;
-  --plan-concrete-dot: #50545b;
+  --plan-concrete-dot: #545451;
   --plan-insulation-bg: #f4e7ab;
   --plan-insulation-line: #a8892a;
   --plan-timber-bg: #ecd8b6;
@@ -33,28 +33,28 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --plan-bg: #191c22;
-    --plan-grid: rgba(230, 233, 239, 0.05);
-    --plan-grid-major: rgba(230, 233, 239, 0.1);
-    --plan-wall: #d9dde4;
-    --plan-line: #c4c9d2;
-    --plan-thin: #8a93a3;
-    --plan-room: #23272f;
-    --plan-block: #2d323b;
-    --plan-furniture: #262a31;
-    --plan-under: rgba(230, 233, 239, 0.25);
+    --plan-bg: #1a1a1a;
+    --plan-grid: rgba(255, 255, 255, 0.045);
+    --plan-grid-major: rgba(255, 255, 255, 0.09);
+    --plan-wall: #dcdcda;
+    --plan-line: #c6c6c3;
+    --plan-thin: #8e8e8a;
+    --plan-room: #222222;
+    --plan-block: #2e2e2e;
+    --plan-furniture: #262626;
+    --plan-under: rgba(255, 255, 255, 0.25);
     --plan-glass: #7fb0d6;
-    --plan-hidden: rgba(25, 28, 34, 0.8);
-    --plan-frame: #191c22;
-    --plan-dim: #c4c9d2;
-    --plan-layer-line: #9aa2b0;
-    --plan-finish: #2c3038;
+    --plan-hidden: rgba(26, 26, 26, 0.8);
+    --plan-frame: #1a1a1a;
+    --plan-dim: #c6c6c3;
+    --plan-layer-line: #a0a09c;
+    --plan-finish: #2c2c2c;
     --plan-brick-bg: #4c2f26;
     --plan-brick-line: #d58d72;
-    --plan-blockwork-bg: #353840;
-    --plan-blockwork-line: #a4aab4;
-    --plan-concrete-bg: #3a3d44;
-    --plan-concrete-dot: #bcc1ca;
+    --plan-blockwork-bg: #363636;
+    --plan-blockwork-line: #a8a8a4;
+    --plan-concrete-bg: #3b3b3b;
+    --plan-concrete-dot: #bebebb;
     --plan-insulation-bg: #4a4427;
     --plan-insulation-line: #dac46c;
     --plan-timber-bg: #44382b;
@@ -64,28 +64,28 @@
 }
 
 :root[data-theme="dark"] {
-  --plan-bg: #191c22;
-  --plan-grid: rgba(230, 233, 239, 0.05);
-  --plan-grid-major: rgba(230, 233, 239, 0.1);
-  --plan-wall: #d9dde4;
-  --plan-line: #c4c9d2;
-  --plan-thin: #8a93a3;
-  --plan-room: #23272f;
-  --plan-block: #2d323b;
-  --plan-furniture: #262a31;
-  --plan-under: rgba(230, 233, 239, 0.25);
+  --plan-bg: #1a1a1a;
+  --plan-grid: rgba(255, 255, 255, 0.045);
+  --plan-grid-major: rgba(255, 255, 255, 0.09);
+  --plan-wall: #dcdcda;
+  --plan-line: #c6c6c3;
+  --plan-thin: #8e8e8a;
+  --plan-room: #222222;
+  --plan-block: #2e2e2e;
+  --plan-furniture: #262626;
+  --plan-under: rgba(255, 255, 255, 0.25);
   --plan-glass: #7fb0d6;
-  --plan-hidden: rgba(25, 28, 34, 0.8);
-  --plan-frame: #191c22;
-  --plan-dim: #c4c9d2;
-  --plan-layer-line: #9aa2b0;
-  --plan-finish: #2c3038;
+  --plan-hidden: rgba(26, 26, 26, 0.8);
+  --plan-frame: #1a1a1a;
+  --plan-dim: #c6c6c3;
+  --plan-layer-line: #a0a09c;
+  --plan-finish: #2c2c2c;
   --plan-brick-bg: #4c2f26;
   --plan-brick-line: #d58d72;
-  --plan-blockwork-bg: #353840;
-  --plan-blockwork-line: #a4aab4;
-  --plan-concrete-bg: #3a3d44;
-  --plan-concrete-dot: #bcc1ca;
+  --plan-blockwork-bg: #363636;
+  --plan-blockwork-line: #a8a8a4;
+  --plan-concrete-bg: #3b3b3b;
+  --plan-concrete-dot: #bebebb;
   --plan-insulation-bg: #4a4427;
   --plan-insulation-line: #dac46c;
   --plan-timber-bg: #44382b;
@@ -93,35 +93,55 @@
   --underlay-filter: invert(1) hue-rotate(180deg);
 }
 
+/* The mark is drawn in the text colour: a wordmark, not an app icon in a tinted tile. */
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 600;
-  font-size: var(--text-lg);
+  gap: 7px;
+  padding: 0 8px;
   white-space: nowrap;
 }
 
-.brand__mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
+.brand__name {
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.005em;
 }
 
+.ui-shell__top .ui-menu__trigger .ui-icon:last-child {
+  color: var(--text-faint);
+}
+
+.topbar__slash {
+  color: var(--text-faint);
+  font-size: var(--text-md);
+}
+
+/* The project name reads as a title until it's pointed at. */
 .topbar__name {
   width: 220px;
   flex: none;
   display: flex;
 }
 
+.topbar__name .ui-input {
+  background: transparent;
+}
+
+.topbar__name .ui-input:focus-within {
+  background: var(--bg-input);
+}
+
 .topbar__name .ui-input input {
-  font-family: var(--font-sans);
   font-size: var(--text-md);
   font-weight: 500;
+}
+
+.topbar__sep {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  background: var(--border);
 }
 
 .topbar__spacer {
@@ -203,10 +223,9 @@
   gap: 6px;
   max-width: calc(100% - 32px);
   padding: 8px 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-lg);
   background: var(--overlay-bg);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(8px);
   pointer-events: none;
   white-space: nowrap;
   overflow: hidden;
@@ -253,7 +272,6 @@
   border-radius: var(--radius-lg);
   background: var(--overlay-bg);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(8px);
   font-size: var(--text-xs);
   pointer-events: none;
 }
@@ -285,11 +303,10 @@
   display: grid;
   justify-items: center;
   gap: 1px;
-  padding: 3px 8px;
-  border-radius: var(--radius-md);
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
   background: var(--overlay-bg);
-  box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(6px);
+  box-shadow: 0 0 0 1px var(--border);
   white-space: nowrap;
   line-height: 1.25;
   border: 0;
@@ -304,7 +321,17 @@
 }
 
 .room-label:hover {
-  outline: 1.5px solid var(--accent-soft);
+  outline: 1px solid var(--border-strong);
+}
+
+/* In the plan a room's name is lettering on the drawing, as on paper: no tag behind it. */
+.room-labels--plan .room-label {
+  background: transparent;
+  box-shadow: none;
+  text-shadow:
+    0 0 3px var(--plan-bg),
+    0 0 3px var(--plan-bg),
+    0 0 6px var(--plan-bg);
 }
 
 .room-label:focus-visible,
@@ -319,6 +346,10 @@
   color: var(--text);
 }
 
+.room-labels--plan .room-label__name {
+  color: var(--plan-wall);
+}
+
 .room-label__area {
   font-size: var(--text-xs);
   color: var(--text-muted);
@@ -327,65 +358,93 @@
 
 /* ── Level bar ─────────────────────────────────────── */
 
+/* A view control pinned to the canvas corner: opaque, a hairline, the active level marked by a rule. */
 .level-bar {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: 10px;
+  left: 10px;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  padding: 4px;
+  min-width: 132px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--overlay-bg);
-  box-shadow: var(--shadow-md);
-  backdrop-filter: blur(8px);
-  max-height: calc(100% - 24px);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-sm);
+  max-height: calc(100% - 20px);
+  overflow: hidden;
+}
+
+.level-bar__levels {
+  display: flex;
+  flex-direction: column;
+  padding: 3px;
   overflow-y: auto;
 }
 
-.level-bar__button {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  min-height: 28px;
-  padding: 4px 10px;
+.level-bar__level {
+  position: relative;
+  min-height: 26px;
+  padding: 3px 10px 3px 12px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  font: inherit;
   font-size: var(--text-sm);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.level-bar__button:hover {
-  background: var(--accent-soft);
+.level-bar__level:hover {
+  background: var(--bg-hover);
   color: var(--text);
 }
 
-.level-bar__button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.level-bar__level--active,
+.level-bar__level--active:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  font-weight: 600;
 }
 
-.level-bar__button--active,
-.level-bar__button--active:hover {
+.level-bar__level--active::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 1px;
   background: var(--accent);
-  color: var(--accent-text);
-  font-weight: 500;
 }
 
-.level-bar__button--icon {
-  justify-content: center;
-  padding: 4px;
+.level-bar__actions {
+  display: flex;
+  gap: 1px;
+  padding: 3px;
+  border-top: 1px solid var(--border);
 }
 
-.level-bar__button--icon[aria-pressed="true"] {
-  color: var(--accent);
+.level-bar__icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.level-bar__icon:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.level-bar__icon[aria-pressed="true"] {
+  /* On reads as plain ink; off is faint. Accent stays for selection. */
+  color: var(--text);
 }
 
 /* ── Drawing overlay ───────────────────────────────── */
@@ -468,9 +527,8 @@
   transform: translate(-50%, -50%);
   background: var(--overlay-bg);
   color: var(--text);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(6px);
+  font-variant-numeric: tabular-nums;
 }
 
 .draw-overlay__entry {
@@ -904,7 +962,7 @@
   left: 0;
   padding: 0 4px;
   border-radius: var(--radius-sm, 4px);
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
@@ -1009,8 +1067,6 @@ div.inspector__warning {
   color: var(--text-muted);
   font-size: var(--text-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .drawing-layers {
@@ -1401,7 +1457,7 @@ div.inspector__warning {
 .layers__value {
   grid-column: 3 / span 2;
   text-align: right;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-sm);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -1606,7 +1662,7 @@ div.inspector__warning {
 .furniture-catalog__category {
   padding: 3px 9px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-muted);
   font: inherit;
@@ -1739,8 +1795,6 @@ div.inspector__warning {
 .tool-library__title {
   font-size: var(--text-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 
@@ -1878,7 +1932,7 @@ div.inspector__warning {
 .tool-library__detail {
   flex: none;
   margin-left: auto;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
@@ -1903,10 +1957,9 @@ div.inspector__warning {
   gap: 10px;
   max-width: calc(100% - 24px);
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-lg);
   background: var(--overlay-bg);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(8px);
   font-size: var(--text-sm);
   white-space: nowrap;
 }
@@ -1929,7 +1982,7 @@ div.inspector__warning {
 }
 
 .sun-bar__clock {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-variant-numeric: tabular-nums;
   min-width: 5ch;
 }
@@ -1963,7 +2016,6 @@ div.inspector__warning {
   border-radius: 50%;
   background: var(--overlay-bg);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
@@ -2004,7 +2056,7 @@ div.inspector__warning {
 .exposure output {
   min-width: 6ch;
   text-align: right;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
@@ -2048,7 +2100,7 @@ div.inspector__warning {
   margin-left: 6px;
   padding: 2px 10px;
   border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: var(--radius-lg);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -2122,8 +2174,8 @@ div.inspector__warning {
 }
 
 .help-dialog__tab.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background: var(--bg-hover);
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -2141,7 +2193,7 @@ div.inspector__warning {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent-text);
+  color: var(--accent);
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
@@ -2178,7 +2230,7 @@ div.inspector__warning {
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--bg-subtle);
+  background: transparent;
   color: var(--text-muted);
   font: inherit;
   font-size: var(--text-sm);
@@ -2193,20 +2245,16 @@ div.inspector__warning {
 
 .start__way-icon {
   display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin-bottom: 4px;
-  border-radius: var(--radius-md);
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  margin-bottom: 6px;
+  color: var(--text-muted);
 }
 
 .start__way:hover,
 .start__way:focus-visible,
 .sample-card:hover:not(:disabled),
 .sample-card:focus-visible {
-  border-color: var(--accent);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .start__heading {
@@ -2296,8 +2344,6 @@ div.inspector__warning {
   margin: 0 0 var(--space-2);
   font-size: var(--text-sm);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--text-muted);
 }
 
@@ -2436,7 +2482,6 @@ div.inspector__warning {
   border-radius: var(--radius-lg);
   background: var(--overlay-bg);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(8px);
   font-size: var(--text-sm);
 }
 
@@ -2518,7 +2563,7 @@ div.inspector__warning {
 
 .first-steps__step.is-next .first-steps__mark {
   border-color: var(--accent);
-  color: var(--accent-text);
+  color: var(--accent);
 }
 
 .first-steps__step.is-done .first-steps__mark {
@@ -2608,4 +2653,27 @@ div.inspector__warning {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   overflow: auto;
+}
+
+/* ── Status line (docs/DESIGN.md): the next step, then the keys that change it ── */
+
+.status-hint {
+  gap: 14px;
+  color: var(--text-muted);
+}
+
+.status-hint__step {
+  color: var(--text);
+}
+
+.status-hint__key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.status-hint .ui-kbd {
+  line-height: 15px;
+  border-bottom-width: 1px;
+  color: var(--text-muted);
 }

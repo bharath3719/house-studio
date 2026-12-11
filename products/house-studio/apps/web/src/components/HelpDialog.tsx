@@ -130,7 +130,7 @@ function StartTab({ close }: { close: () => void }) {
       id: "draw",
       icon: "wall",
       title: "Draw a house",
-      detail: "Walls, doors and windows, a roof, furniture: a list shows the way",
+      detail: "From scratch, with a checklist of first steps",
       run: () => {
         editor.showFirstSteps(true);
         editor.setTool("wall");
@@ -140,14 +140,14 @@ function StartTab({ close }: { close: () => void }) {
       id: "trace",
       icon: "import",
       title: "Trace a plan",
-      detail: "A photo, scan, PDF or DXF of a plan you already have",
+      detail: "From a photo, scan, PDF or DXF",
       run: () => void editor.importFromFile(),
     },
     {
       id: "open",
       icon: "open",
       title: "Open a project",
-      detail: "A .hsproj file saved from House Studio",
+      detail: "A .hsproj file",
       run: () => void editor.openFromFile(),
     },
   ];
@@ -161,11 +161,8 @@ function StartTab({ close }: { close: () => void }) {
   return (
     <div className="start">
       <div className="start__intro">
-        <h2 className="start__title">Welcome to House Studio</h2>
-        <p className="start__lead">
-          Draw a house or trace the plan you have, and see it in 3D as you go. Everything stays in this
-          browser.
-        </p>
+        <h2 className="start__title">New project</h2>
+        <p className="start__lead">Projects stay in this browser until you save them to a file.</p>
       </div>
       <div className="start__ways">
         {ways.map((w) => (
@@ -187,7 +184,7 @@ function StartTab({ close }: { close: () => void }) {
           </button>
         ))}
       </div>
-      <h3 className="start__heading">Or look around a sample</h3>
+      <h3 className="start__heading">Samples</h3>
       <div className="start__samples">
         {SAMPLES.map((s) => (
           <button
@@ -217,8 +214,7 @@ function StartTab({ close }: { close: () => void }) {
             onChange={(e) => setSharing(e.currentTarget.checked, sessionInfo(editor))}
           />
           <span>
-            Share anonymous usage and crash reports to help improve House Studio. Never your plans, names or
-            files.{" "}
+            Share anonymous usage and crash reports. Never your plans, names or files.{" "}
             <button type="button" className="help-dialog__link" onClick={() => editor.openHelp("privacy")}>
               What&apos;s shared
             </button>
@@ -252,6 +248,9 @@ const SHORTCUTS: readonly { group: string; items: readonly Shortcut[] }[] = [
       { keys: [["F"]], label: "Fit everything in view" },
       { keys: [["P"]], label: "Switch between the plan and 3D" },
       { keys: [["PgUp"], ["PgDn"]], label: "Level up and down" },
+      { keys: [["Drag"]], label: "Orbit (in the plan, pan)" },
+      { keys: [["Right-drag"]], label: "Pan" },
+      { keys: [["Scroll"]], label: "Zoom" },
     ],
   },
   {
@@ -259,10 +258,12 @@ const SHORTCUTS: readonly { group: string; items: readonly Shortcut[] }[] = [
     items: [
       { keys: [["3.6m", "Enter"]], label: "Type a length (12' 6\", 120cm…)" },
       { keys: [["4000<90", "Enter"]], label: "A length at an angle" },
+      { keys: [["600", "Enter"]], label: "A door or window this far from the nearer corner" },
       { keys: [["Shift"]], label: "Walls in 15° steps (hold)" },
       { keys: [["Alt"]], label: "Walls at any angle (hold)" },
       { keys: [["Backspace"]], label: "Take back the last corner" },
       { keys: [["Esc"]], label: "Finish, or cancel what's under way" },
+      { keys: [["Double-click"]], label: "Finish walls; on a room's name, rename it" },
       { keys: [["Space"]], label: "Turn furniture" },
     ],
   },

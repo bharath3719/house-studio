@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setUnits } from "./units";
 
 async function openEditor(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("viewport")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
   // The default follows the browser locale; pin it so typed lengths and readouts are stable.
-  await page.getByRole("radio", { name: "m", exact: true }).click();
+  await setUnits(page, "metric");
 }
 
 /** Where a model point (mm, Z-up) is on screen right now. */
@@ -167,8 +168,9 @@ test("levels: draw on a new level, switch between levels, restack, delete and un
   await page.keyboard.press("v");
   await expect(page.getByTestId("level-rooms")).toHaveText("1 · 18.2 m²");
   await expect(page.getByTestId("room-count")).toHaveText("2 · 36.5 m²");
-  // The new walls are up at the level: their tops are 2900 + 2700 above the ground.
-  await clickAt(page, 2500, 0, 5600);
+  // The new walls are up at the level: their tops are 2900 + 2700 above the ground. (Clicked off centre,
+  // clear of the room's label.)
+  await clickAt(page, 1000, 0, 5600);
   await expect(page.getByTestId("wall-name")).toHaveValue("Wall 5");
   await page.keyboard.press("Escape");
 
@@ -181,7 +183,7 @@ test("levels: draw on a new level, switch between levels, restack, delete and un
   await expect(page.getByTestId("show-all-levels")).toHaveAttribute("aria-pressed", "true");
   await clickAt(page, 2500, 0, 5600);
   await expect(page.getByTestId("level-name")).toHaveValue("Ground floor");
-  await clickAt(page, 2500, 0, 2700);
+  await clickAt(page, 1000, 0, 2700);
   await expect(page.getByTestId("wall-name")).toHaveValue("Wall 1");
   await page.keyboard.press("Escape");
 
@@ -189,7 +191,7 @@ test("levels: draw on a new level, switch between levels, restack, delete and un
   const height = page.getByTestId("level-height");
   await height.fill("3m");
   await height.press("Enter");
-  await expect(levels.first()).toHaveAttribute("title", "Level 1: floor at 3000 mm");
+  await expect(levels.first()).toHaveAttribute("title", "Level 1 · 3000 mm");
 
   // Deleting a level deletes what's on it, as one step.
   await levels.first().click();

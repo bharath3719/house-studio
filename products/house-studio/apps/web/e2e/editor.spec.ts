@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setUnits } from "./units";
 
 async function openEditor(page: Page) {
   await page.goto("/");
@@ -70,7 +71,7 @@ test("delete is undoable", async ({ page }) => {
 test("inspector edits accept any unit, reject nonsense, and follow the unit switch", async ({ page }) => {
   await openEditor(page);
   // The default follows the browser locale; pin it so the assertions are stable.
-  await page.getByRole("radio", { name: "m", exact: true }).click();
+  await setUnits(page, "metric");
   await placeBlockAtCenter(page);
 
   const width = page.getByTestId("block-width");
@@ -84,6 +85,6 @@ test("inspector edits accept any unit, reject nonsense, and follow the unit swit
   await width.press("Escape");
   await expect(width).toHaveValue("2400 mm");
 
-  await page.getByRole("radio", { name: "ft", exact: true }).click();
+  await setUnits(page, "imperial");
   await expect(width).toHaveValue(`7' 10 1/2"`);
 });

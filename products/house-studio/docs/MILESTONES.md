@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-11 (M3 slice 5: onboarding, samples, crash reports and analytics)
+Status: Draft · Last updated: 2026-12-11 (M3 design pass)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -484,7 +484,7 @@ Then it is seen in 3D in London's midsummer evening sun at 19:30, and at 22:00 w
 
 **Demo:** take a real floor-plan photo, trace it into a full 3D house, furnish and export in under 10 minutes.
 
-Slices, in order: 1 image and PDF underlays with calibration and tracing; 2 DXF import; 3 imported models (glTF/GLB, OBJ, FBX, STL) as furniture or reference, with user HDRI skies; 4 exports (glTF, OBJ, PNG render, PDF plan); 5 onboarding, sample projects, crash reporting and analytics; then the demo run.
+Slices, in order: 1 image and PDF underlays with calibration and tracing; 2 DXF import; 3 imported models (glTF/GLB, OBJ, FBX, STL) as furniture or reference, with user HDRI skies; 4 exports (glTF, OBJ, PNG render, PDF plan); 5 onboarding, sample projects, crash reporting and analytics; a design pass; then the demo run.
 
 ### Slice 1: Underlays and tracing ✔ (2026-12-10)
 
@@ -713,6 +713,29 @@ Checked by eye in the built-in browser on WebGPU: the Help dialog's three tabs; 
 - Help and the samples are in English only, with metric facts.
 
 Not checked by eye: the recovery screen after a real render crash or lost GPU (the tests throw errors in the page), Global Privacy Control or Do Not Track hiding the offer, Safari and Firefox, the WebGL2 fallback.
+
+### Design pass ✔ (2026-12-11)
+
+Before the demo run, the editor was held to the rules in [docs/DESIGN.md](../../../docs/DESIGN.md): it read as generated, with framework-default colours, a paragraph in every panel, a status line that tried to list every gesture, and debug readouts in the chrome.
+
+- **Tokens** (`@keystone/ui`): neutral greys with no blue cast (a touch warm, like paper, in light); one accent, for selection, the active tool and focus; radii of 3 to 6 px; opaque surfaces with no blur; the platform's own UI face, with values in it in tabular figures rather than monospace. The plan's dark colours lost their blue cast too.
+- **Top bar:** the logo opens a main menu (`Menu`, new in `@keystone/ui`) with New, Open, Save to file, Import, Export, units, performance stats and Help. The bar keeps the project name, undo and redo, the view switch, sunlight, Import, Help and an Export button. The logo is a wall corner with a door swing in the text colour, not a house in a blue tile.
+- **Status line:** each tool's `hint` is a `ToolHint`: the next step in eight words or fewer, and the keys that change it as key chips ("Click corners, or type a length", Shift 15°, Alt No snap, Backspace Undo corner, Esc Finish). The renderer's name moved to the performance stats.
+- **Inspector:** about twenty helper paragraphs and the per-tool instruction panels (Placing doors, Drawing walls, Adding roofs, Adding stairs, Painting, Controls) are gone; Help's Shortcuts gained the mouse gestures and the few tips they held. Delete is a trash icon in each object panel's header, no longer a red button (first thing in the Level panel). The Project panel has the units switch and gives the run of walls in metres ("17 · 120.8 m"); its autosave and renderer rows are gone.
+- **Level list:** opaque, with a hairline; the active level is marked by a short accent rule rather than a filled blue pill; add, show all, roofs and underlays sit in a row under the levels.
+- **Room labels** are lettering on the drawing in the plan and a small flat tag in 3D.
+- **Start dialog:** "New project" rather than "Welcome to House Studio", one-line descriptions, plain icons rather than tinted tiles.
+- Found on the way: the active Help tab and Help's links used the colour meant for text on an accent fill, so they were nearly invisible; and after picking from a menu, focus would have stayed on its button, where Enter (confirming a typed length) would open it again.
+
+**Verified:** every unit test, and every Playwright test in Chrome (41; the 3 that write samples skip without `WRITE_SAMPLES`). Every spec now sets its units through the main menu (`e2e/units.ts`), so the menu is exercised in each one. One test changed beyond that: the levels test clicked a wall exactly at the edge of a room label, which the system UI font made a hair wider, so it now clicks the wall further along.
+
+Checked by eye in the built-in browser at 1440 × 900 and 800 × 500, dark and light: the plan and 3D with the Family house, the main menu, Help's Start tab, a wall selected, the Project panel.
+
+**Not yet:**
+
+- The Export dialog, material picker, furniture catalog and Sun and sky panels took the new tokens, but their layout wasn't reworked.
+- Tooltips are still the browser's own, and some choices still carry long ones (the Sun and sky light choices, roof and stair shapes, the wall's line, the underlay steps).
+- Not checked in Safari or Firefox, or at 1920 × 1080.
 
 ## M4: Import v2, automatic recognition (the differentiator)
 

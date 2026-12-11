@@ -360,15 +360,13 @@ export function SunPanel() {
         <dt>Day</dt>
         <dd data-testid="sun-times">{pictureSun ? "From the sky picture" : sunTimesText(sun)}</dd>
       </dl>
-      <p className="inspector__hint">
-        {shown
-          ? shown.status === "missing" || shown.status === "failed"
-            ? "The sky picture couldn't be read, so the modelled sky shows. Import it again."
-            : pictureSun
-              ? "The picture's sun lights the house: turn the sky to move it. Its light is scaled to a real sky's; nudge the exposure here."
-              : "The picture has no sun bright enough to cast shadows, so the light is overcast at the chosen time."
-          : "Exposure adjusts itself to the light, like a camera; nudge it here. Lamps in light fittings shine in the sun view; on Auto they come on as the sun goes down."}
-      </p>
+      {shown && (shown.status === "missing" || shown.status === "failed") ? (
+        <p className="inspector__warning" role="status">
+          The sky picture can't be read. Import it again.
+        </p>
+      ) : shown && !pictureSun ? (
+        <p className="inspector__hint">No sun in the picture, so the light is overcast.</p>
+      ) : null}
     </Panel>
   );
 }
@@ -454,9 +452,7 @@ export function LightPanel({ pieces }: { pieces: readonly FurnitureEntity[] }) {
       </Field>
       <p className="inspector__hint">
         {`From ${LAMP_LIMITS.lumens[0]} to ${LAMP_LIMITS.lumens[1]} lm and ${LAMP_LIMITS.kelvin[0]} to ${LAMP_LIMITS.kelvin[1]} K. `}
-        {state.sunlight
-          ? "Lamps shine in the sun view when the panel's Lamps setting says so."
-          : "Lamps shine in the sun view: turn on Sun and sky in the top bar."}
+        {state.sunlight ? "" : "Lamps shine with Sunlight on."}
       </p>
     </Panel>
   );

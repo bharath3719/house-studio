@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setUnits } from "./units";
 
 type Vec3 = [number, number, number];
 type Model = {
@@ -51,7 +52,7 @@ async function openEditor(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("viewport")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
   // The default follows the browser locale; pin it so readouts are stable.
-  await page.getByRole("radio", { name: "m", exact: true }).click();
+  await setUnits(page, "metric");
 }
 
 async function importFiles(page: Page, files: { name: string; buffer: Buffer }[]) {

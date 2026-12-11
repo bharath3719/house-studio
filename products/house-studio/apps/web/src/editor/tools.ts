@@ -149,6 +149,15 @@ export interface StairToolSettings {
 }
 
 /**
+ * What the status line shows for a tool (docs/DESIGN.md): the next step in a few words, and the keys
+ * that change what a click does, shown as key chips. How each gesture works is Help's job.
+ */
+export interface ToolHint {
+  readonly step: string;
+  readonly keys: readonly (readonly [key: string, action: string])[];
+}
+
+/**
  * A tool is a small state machine driven by the editor's pointer handling.
  * Returning true from `onPointerDown` captures the drag (the camera stays still);
  * otherwise a drag orbits the camera and a short press arrives as `onClick`.
@@ -156,7 +165,7 @@ export interface StairToolSettings {
 export interface Tool {
   readonly id: ToolId;
   readonly cursor: string;
-  readonly hint: string;
+  readonly hint: ToolHint;
   activate?(): void;
   deactivate?(): void;
   onPointerDown?(p: ToolPointer): boolean;
@@ -309,8 +318,13 @@ interface OpeningDrag {
 export class SelectTool implements Tool {
   readonly id = "select";
   readonly cursor = "default";
-  readonly hint =
-    "Click to select (click a floor for its room, a roof for the roof) · Drag to move (Shift: 100 mm steps, Alt: free) · Drag a door or window along its wall · Drag a wall's end handle to reshape · Drag a dimension to move its line · Drag empty space to orbit (pan in the plan) · Right-drag to pan";
+  readonly hint: ToolHint = {
+    step: "Click to select, drag to move",
+    keys: [
+      ["Shift", "100 mm steps"],
+      ["Alt", "Free"],
+    ],
+  };
   private drag: MoveDrag | EndpointDrag | OpeningDrag | DimensionDrag | FurnitureDrag | UnderlayDrag | null =
     null;
 
@@ -623,8 +637,14 @@ export class SelectTool implements Tool {
 export class PaintTool implements Tool {
   readonly id = "paint";
   readonly cursor = "crosshair";
-  readonly hint =
-    "Click a wall face, floor, roof, stair or piece of furniture to paint it · Shift-click a wall: every wall in that room · Alt-click: pick up a material · Drag to orbit · Esc to finish";
+  readonly hint: ToolHint = {
+    step: "Click a surface to paint it",
+    keys: [
+      ["Shift", "Whole room"],
+      ["Alt", "Pick up"],
+      ["Esc", "Done"],
+    ],
+  };
 
   constructor(private readonly editor: Editor) {}
 
@@ -659,8 +679,13 @@ export class PaintTool implements Tool {
 export class BlockTool implements Tool {
   readonly id = "block";
   readonly cursor = "crosshair";
-  readonly hint =
-    "Click the ground to place a 1 m block (snaps to 100 mm, Alt: free) · Drag to orbit · Esc to finish";
+  readonly hint: ToolHint = {
+    step: "Click the ground to place a block",
+    keys: [
+      ["Alt", "Free"],
+      ["Esc", "Done"],
+    ],
+  };
   private ghost: Mesh | null = null;
 
   constructor(private readonly editor: Editor) {}
@@ -737,10 +762,23 @@ export const FURNITURE_SNAP_PX = 28;
 export class FurnitureTool implements Tool {
   readonly id = "furniture";
   readonly cursor = "crosshair";
-  get hint(): string {
+  get hint(): ToolHint {
     return furnitureItem(this.editor.furnitureSettings.get().item).mount === "ceiling"
-      ? "Click to hang it from the ceiling · It snaps to the middle of a room, else the grid · Alt: free · Drag to orbit · Esc to finish"
-      : "Click to place · Near a wall it stands against it, into the corner near two · Space: turn · Alt: free · Drag to orbit · Esc to finish";
+      ? {
+          step: "Click a room to hang it",
+          keys: [
+            ["Alt", "Free"],
+            ["Esc", "Done"],
+          ],
+        }
+      : {
+          step: "Click to place, near a wall to back onto it",
+          keys: [
+            ["Space", "Turn"],
+            ["Alt", "Free"],
+            ["Esc", "Done"],
+          ],
+        };
   }
   private ghost: Group | null = null;
   private ghostItem = "";
@@ -853,8 +891,7 @@ export class FurnitureTool implements Tool {
 export class RoofTool implements Tool {
   readonly id = "roof";
   readonly cursor = "crosshair";
-  readonly hint =
-    "Click inside a house to roof it · Pick the shape, pitch and overhang first, or change them after · Drag to orbit · Esc to finish";
+  readonly hint: ToolHint = { step: "Click inside a house to roof it", keys: [["Esc", "Done"]] };
   private ghost: Group | null = null;
   private readonly fill = new MeshBasicMaterial({
     color: "#2f6fed",
@@ -971,8 +1008,14 @@ export class RoofTool implements Tool {
 export class StairTool implements Tool {
   readonly id = "stair";
   readonly cursor = "crosshair";
-  readonly hint =
-    "Click the foot of the stair, then the way it goes up (an L or U turns where you click) · Corners and wall faces snap · Shift: 15° steps · Alt: no snapping · Esc: cancel";
+  readonly hint: ToolHint = {
+    step: "Click the foot, then the way up",
+    keys: [
+      ["Shift", "15°"],
+      ["Alt", "No snap"],
+      ["Esc", "Cancel"],
+    ],
+  };
   private foot: Vec2 | null = null;
   /** Direction of the last stair added, for the preview before the first click. */
   private angle = Math.PI / 2;
@@ -1157,8 +1200,15 @@ interface Chain {
 export class WallTool implements Tool {
   readonly id = "wall";
   readonly cursor = "crosshair";
-  readonly hint =
-    "Click to place corners · Type a length, Enter · Shift: 15° steps · Alt: no snapping · Backspace: undo corner · Esc or double-click: finish";
+  readonly hint: ToolHint = {
+    step: "Click corners, or type a length",
+    keys: [
+      ["Shift", "15°"],
+      ["Alt", "No snap"],
+      ["Backspace", "Undo corner"],
+      ["Esc", "Finish"],
+    ],
+  };
   private chain: Chain | null = null;
   private typed = "";
   private typedInvalid = false;
@@ -1492,7 +1542,7 @@ interface OpeningTarget {
  */
 export class OpeningTool implements Tool {
   readonly cursor = "crosshair";
-  readonly hint: string;
+  readonly hint: ToolHint;
   private ghost: Mesh | null = null;
   private pointer: ToolPointer | null = null;
   private target: OpeningTarget | null = null;
@@ -1503,10 +1553,13 @@ export class OpeningTool implements Tool {
     private readonly editor: Editor,
     readonly id: OpeningCategory,
   ) {
-    this.hint =
-      id === "door"
-        ? "Click a wall to place a door · Type a distance from the nearer corner, Enter · Alt: no snapping · Esc to finish"
-        : "Click a wall to place a window · Type a distance from the nearer corner, Enter · Alt: no snapping · Esc to finish";
+    this.hint = {
+      step: "Click a wall, or type a distance",
+      keys: [
+        ["Alt", "No snap"],
+        ["Esc", "Done"],
+      ],
+    };
   }
 
   private get settings(): OpeningToolSettings {
@@ -1737,8 +1790,15 @@ const MIN_DIMENSION = 1;
 export class DimensionTool implements Tool {
   readonly id = "dimension";
   readonly cursor = "crosshair";
-  readonly hint =
-    "Click two points to measure between (corners, wall faces, door and window edges snap) · Then click where the line goes · Shift: 15° steps · Alt: no snapping · Backspace: step back · Esc: cancel";
+  readonly hint: ToolHint = {
+    step: "Click two points, then the line",
+    keys: [
+      ["Shift", "15°"],
+      ["Alt", "No snap"],
+      ["Backspace", "Back"],
+      ["Esc", "Cancel"],
+    ],
+  };
   private first: DimensionEnd | null = null;
   private second: DimensionEnd | null = null;
   private pointer: ToolPointer | null = null;
@@ -1869,18 +1929,9 @@ export class DimensionTool implements Tool {
 export type UnderlayStep = "scale" | "straighten" | "move";
 
 const UNDERLAY_HINTS: Record<UnderlayStep, readonly [string, string]> = {
-  scale: [
-    "Set scale: click one end of a length you know, such as a wall or a dimension line · Esc: stop",
-    "Set scale: click the other end · Backspace: back · Esc: stop",
-  ],
-  straighten: [
-    "Straighten: click a point on a line that should be level or plumb · Esc: stop",
-    "Straighten: click another point along that line · Backspace: back · Esc: stop",
-  ],
-  move: [
-    "Move: click a point on the underlay, such as a corner · Esc: stop",
-    "Move: click where that point belongs · Backspace: back · Esc: stop",
-  ],
+  scale: ["Set scale: click one end of a known length", "Set scale: click the other end"],
+  straighten: ["Straighten: click a point on a level line", "Straighten: click another point on it"],
+  move: ["Move: click a point on the underlay", "Move: click where it belongs"],
 };
 
 /**
@@ -1914,10 +1965,16 @@ export class UnderlayTool implements Tool {
 
   constructor(private readonly editor: Editor) {}
 
-  get hint(): string {
+  get hint(): ToolHint {
+    const keys = this.first
+      ? ([
+          ["Backspace", "Back"],
+          ["Esc", "Stop"],
+        ] as const)
+      : ([["Esc", "Stop"]] as const);
     if (this.step === "scale" && this.second)
-      return "Set scale: type the real length of that line, then Enter (e.g. 3.6m or 12' 6\") · Backspace: back · Esc: stop";
-    return UNDERLAY_HINTS[this.step][this.first ? 1 : 0];
+      return { step: "Set scale: type the real length, then Enter", keys };
+    return { step: UNDERLAY_HINTS[this.step][this.first ? 1 : 0], keys };
   }
 
   /** The underlay being worked on and what's being done to it. */
