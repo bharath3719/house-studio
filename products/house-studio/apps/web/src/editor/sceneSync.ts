@@ -391,6 +391,23 @@ export class SceneSync {
     /** Imported models' meshes (ADR 0012), shared by their pieces. */
     private readonly models: ModelLibrary,
   ) {
+    // Names for exports (ADR 0013), kept out of `name`, which holds library material ids.
+    const exportNames: [Material, string][] = [
+      [this.partMaterials.doorFrame, "Door frame"],
+      [this.partMaterials.windowFrame, "Window frame"],
+      [this.partMaterials.leaf, "Door leaf"],
+      [this.partMaterials.glass, "Glass"],
+      [this.partMaterials.handle, "Handle"],
+      [this.roofMaterials.under, "Roof soffit"],
+      [this.roofMaterials.edge, "Fascia"],
+      [this.stairBodyMaterial, "Stair"],
+      [this.slabMaterials[0]!, "Slab underside"],
+      [this.slabMaterials[1]!, "Slab top"],
+      [this.slabMaterials[2]!, "Slab edge"],
+    ];
+    for (const [material, name] of exportNames) material.userData.exportName = name;
+    // A door or window that doesn't fit shows as a red stand-in, which is a drawing aid.
+    this.conflictMaterial.userData.aid = true;
     // A model that finishes loading takes the place of its pieces' placeholder boxes.
     this.stopModels = models.onLoaded((asset) => {
       for (const piece of this.source.furniture())
@@ -458,6 +475,19 @@ export class SceneSync {
     return this.finishes.get(this.source.material(id));
   }
 
+  /**
+   * Every entity object in the scene with the level it stands on (walls, doors and windows, room floors,
+   * roofs, stairs, blocks and furniture), whatever is hidden, for exports (ADR 0013).
+   */
+  exportEntries(): { readonly id: string; readonly level: string; readonly roof: boolean }[] {
+    return [...this.objectLevels].map(([id, level]) => ({ id, level, roof: this.roofKeys.has(id) }));
+  }
+
+  /** A level's slabs, ceilings and floors not yet in a room, if it has any. */
+  levelGroup(levelId: string): Group | undefined {
+    return this.levelGroups.get(levelId)?.group;
+  }
+
   /** Shows only the levels the predicate accepts. */
   setVisibleLevels(visible: (levelId: string) => boolean): void {
     this.visible = visible;
@@ -522,6 +552,7 @@ export class SceneSync {
     let mesh = this.viewport.get(block.id) as Mesh | undefined;
     if (!mesh) {
       const material = new MeshStandardMaterial({ color: block.color, roughness: 0.88, metalness: 0 });
+      material.userData.exportName = "Block";
       mesh = new Mesh(this.unitBox, material);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -1324,6 +1355,7 @@ export class SceneSync {
     let material = this.wallMaterials.get(key);
     if (!material) {
       material = new MeshStandardMaterial({ color, roughness: 0.95, metalness: 0 });
+      material.userData.exportName = "Wall top";
       this.wallMaterials.set(key, material);
     }
     return material;

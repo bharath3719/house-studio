@@ -73,6 +73,13 @@ export function TopBar() {
           disabled={importing}
           onClick={() => void editor.importFromFile()}
         />
+        <ToolButton
+          icon="export"
+          label="Export a floor plan (PDF), a picture (PNG) or the 3D model (glTF, OBJ)"
+          shortcut="Ctrl+E"
+          testId="export-open"
+          onClick={() => editor.openExport()}
+        />
         <ToolbarSeparator />
         <ToolButton
           icon="undo"

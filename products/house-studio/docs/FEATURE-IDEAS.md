@@ -1,6 +1,6 @@
 # Feature ideas: `house-studio`
 
-Status: Backlog · Last updated: 2026-12-07
+Status: Backlog · Last updated: 2026-12-11
 
 Feature ideas from the user that aren't scheduled yet. Each one keeps what was asked, what already exists or is planned, and the questions to settle before it's built. When an idea is picked up, move its scope into the [PRD](PRD.md) and [Milestones](MILESTONES.md) and mark it `Scheduled` here.
 
@@ -46,10 +46,11 @@ Two things several ideas need:
 
 ## 5. Export the architectural plan
 
-- **Status:** Planned, M3 and M5
+- **Status:** PDF floor plan done (M3 slice 4, 2026-12-11); drawing sets planned for M5
 - **Asked (2026-12-06):** once the house is done, export its plan.
 - **Planned:** PDF floor plan in M3; plans, elevations, sections and dimensions as PDF and DXF in M5. The plan view is drawn from a pure plan model so the same model feeds PDF and DXF export ([ADR 0003](../../../docs/decisions/0003-plan-view-svg-from-plan-model.md)).
-- **To add when it's built:** a title block, scale, north arrow, room schedule, and paper sizes.
+- **Done in M3:** a PDF with one page per level at a standard scale, ISO and US paper sizes, room names and areas, dimensions, a north arrow and a title strip with a scale bar ([ADR 0013](../../../docs/decisions/0013-exports.md)).
+- **Still to add:** a room schedule, and elevations, sections and DXF (M5).
 
 ## 6. Game-engine-quality renders on export
 

@@ -1,6 +1,7 @@
 import { AppShell } from "@keystone/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Inspector } from "./components/Inspector";
+import { ExportDialog } from "./components/ExportDialog";
 import { PagePicker } from "./components/PagePicker";
 import { PlanCanvas } from "./components/PlanCanvas";
 import { StatusLine } from "./components/StatusLine";
@@ -99,6 +100,7 @@ export function App() {
         status={editor ? <StatusLine /> : null}
       />
       {editor ? <PagePicker /> : null}
+      {editor ? <ExportDialog /> : null}
     </EditorContext.Provider>
   );
 }

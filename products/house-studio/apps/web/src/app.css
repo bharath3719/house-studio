@@ -1143,6 +1143,133 @@ div.inspector__warning {
   justify-content: flex-end;
 }
 
+/* The export dialog (ADR 0013): formats on the left, the chosen one's few choices on the right. */
+.export-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.45);
+}
+
+.export-dialog__box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(680px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-md);
+  overflow: auto;
+}
+
+.export-dialog__title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.export-dialog__body {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(260px, 1.25fr);
+  gap: var(--space-4);
+}
+
+.export-dialog__formats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.export-format {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.export-format:hover,
+.export-format:focus-visible {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.export-format.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-subtle));
+  color: var(--text);
+}
+
+.export-format__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.export-format__title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.export-format__detail {
+  font-size: var(--text-xs);
+}
+
+.export-dialog__options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.export-dialog__checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-1) 0;
+}
+
+.export-dialog__check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.export-dialog__summary {
+  margin: auto 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.export-dialog__summary.is-warning {
+  color: var(--danger);
+}
+
+.export-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@media (max-width: 640px) {
+  .export-dialog__body {
+    grid-template-columns: 1fr;
+  }
+}
+
 .inspector__hint {
   margin: var(--space-1) 0 0;
   font-size: var(--text-xs);

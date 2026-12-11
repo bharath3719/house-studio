@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-11 (M3 slice 3: imported models and HDRI skies)
+Status: Draft · Last updated: 2026-12-11 (M3 slice 4: exports)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -637,6 +637,41 @@ Checked by eye in the built-in browser on WebGPU: a chair OBJ with Oak and Linen
 - An HDRI sky ignores the site's time (the picture's sun is the sun); interiors lit by it are brighter than real ones, as with the modelled sky.
 
 Not checked by eye: real manufacturer GLB and FBX files, a large site model, real HDRI photographs, Safari, Firefox and the WebGL2 fallback.
+
+### Slice 4: Exports ✔ (2026-12-11)
+
+Design in [ADR 0013](../../../docs/decisions/0013-exports.md): exports are written from what the editor already derives, the 3D scene for glTF, OBJ and pictures, the plan model for PDF sheets. **Export** in the top bar (Ctrl+E) opens a dialog with four formats, each with a few choices that have defaults. The choices are remembered per browser, and exporting changes nothing in the project.
+
+- **PDF floor plan:** one page per level, every level at the same scale and in the same place, so storeys line up page to page.
+  - The largest standard scale that fits (1:20 to 1:500, or 1/2" to 1/16" = 1'-0"), or one chosen. A4 to A1, or Letter, Tabloid and ANSI C and D (A3 or Tabloid to start), turned to suit the plan.
+  - Walls cut with their layers hatched, doors, windows, stairs, furniture and the roof outline, in fixed print colours and pen widths. Room names and areas, dimensions, a north arrow turned with the site, and a title strip: project, level, scale and paper, a scale bar, the date and the sheet number.
+  - Room names, dimensions, furniture and the roof outline can each be left out. The dialog says how many pages, which paper and scale, and warns when the plan runs off the paper.
+- **PNG picture:** the 3D view's camera, light and sky at twice the view's size, 1920 × 1080, 3840 × 2160 or 2048 square, with no grid, labels or selection, even when only the plan is on screen. Edges are a choice; with the studio light the background can be see-through.
+- **glTF (`.glb`):** metres, y up, under a root named after the project, one node per level and one per element by name ("Wall 3", "Sofa 2"). Materials keep their library names, textures stay to scale (`KHR_texture_transform`), and light fittings that are on become `KHR_lights_punctual` lights in candela. Roofs, furniture, lights and other levels can be left out.
+- **OBJ (`.zip`):** the OBJ, its MTL and PNG textures, in metres with y up (Blender, 3ds Max, Twinmotion, Lumion) or z up (SketchUp, Rhino). One `o` per element, named "Level / Element"; texture repeats are baked into the UVs.
+- `@keystone/file-io` gained a PDF 1.4 writer (paths, Helvetica in WinAnsi, tiling patterns, opacity, deflate passed in) and an OBJ and MTL writer. `@keystone/engine-3d`'s viewport renders pictures at any size (`renderImage`), and `@keystone/ui` gained an export icon.
+
+**Verified:** 626 unit tests and 37 Playwright tests.
+
+- 48 new unit tests:
+  - the PDF writer: pages in millimetres, paths and text, WinAnsi characters and text widths, patterns and opacity, deflated streams;
+  - the OBJ writer: faces with UVs and normals, material groups, unique material names, MTL colours, opacity and textures;
+  - plan sheets: scale and orientation picked to fit or kept when chosen, plans too big for any scale, levels lined up page to page, print styles without the level below or misfits, furniture, roofs, rooms and dimensions left out, the title strip, long names cut short, the north arrow turned with the site, imperial scales and paper;
+  - the export tree: drawing aids, hidden parts and empty groups left out, geometry shared and materials copied once, glowing diffusers, lamps as lights aimed down, levels and names, the glTF root; OBJ frames, normals, texture repeats and flips, meshes split where their materials repeat differently;
+  - settings, file names, render sizes, and a plan PDF read back with pdf.js.
+- 1 new Playwright test: an 8 × 6 m house with a door, a window, a roof and a ceiling light, exported as a PDF (1 page, A3 landscape at 1:50, its words read back), a 1920 × 1080 PNG from the plan view, a GLB with its levels, elements, named materials and one light (then again without roofs or lights), and an OBJ zip with z up. Paper and scale choices are kept over a reload.
+- Every earlier Playwright test, both demos included, still passes.
+
+Checked by eye in the built-in browser on WebGPU, on an 8 × 6 m house with a partition, a door, two windows, a gable roof, a dimension, an imported chair and an HDRI sky: the PDF, opened back with pdf.js, showed the walls, door swing, windows, dashed roof, room names, dimension, title strip, scale bar and north arrow at 1:50 on A3; the PNG matched the 3D view; the GLB and the OBJ zip had every level, element and texture. That check led to four fixes: room names now sit on a white patch so lines don't run through them, dimensions print with their ticks and extension lines, the GLB lost an unnamed node between its root and the levels, and the OBJ no longer repeats its `o` line for each material of an element. Writing the tests led to two more: the PDF scaled millimetres to points to three places, about 0.05 mm out across an A3 sheet (now six), and the files inside the OBJ zip kept the project's spaces, which end `mtllib` names in many readers (now underscores).
+
+**Not yet:**
+
+- Text is Helvetica in WinAnsi, not embedded: room names in scripts it lacks (Greek, Cyrillic, Chinese and so on) print as "?".
+- glTF lights follow each fitting's own on or off, not the sun panel's Lamps setting.
+- Exports run on the main thread and need the editor and its renderer; a big project pauses the page while its GLB or zip is made, and every painted texture adds to the file.
+- No elevations, sections, DXF or SVG drawings and no path-traced stills (M5), no IFC (M4).
+
+Not checked by eye: the files opened in Blender, SketchUp, Twinmotion or Lumion; the PDF printed on paper; imperial sheets; Safari and Firefox (which download rather than show a save dialog); the WebGL2 fallback.
 
 ## M4: Import v2, automatic recognition (the differentiator)
 

@@ -78,6 +78,7 @@ export function ToolButton({
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "default" | "primary" | "danger" | "ghost";
   icon?: IconName;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function Button({

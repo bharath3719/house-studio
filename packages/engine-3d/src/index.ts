@@ -41,6 +41,7 @@ export {
   Viewport,
   type PickHit,
   type RenderBackend,
+  type RenderImageOptions,
   type ViewportOptions,
   type ViewportStats,
 } from "./viewport";

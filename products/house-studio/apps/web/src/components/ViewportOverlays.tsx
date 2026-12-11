@@ -43,6 +43,7 @@ export function ViewportOverlays() {
           key={notice.id}
           className={`toast toast--${notice.tone}`}
           role={notice.tone === "error" ? "alert" : "status"}
+          data-testid="notice"
         >
           {notice.text}
         </div>

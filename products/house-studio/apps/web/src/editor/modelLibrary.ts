@@ -54,6 +54,20 @@ export class ModelLibrary {
     return this.entry(asset).model ?? null;
   }
 
+  /** Resolves once none of these models is still loading (each is ready, missing or unreadable). */
+  async settled(assets: Iterable<string>): Promise<void> {
+    const waiting = new Set([...assets].filter((asset) => this.status(asset) === "loading"));
+    if (!waiting.size) return;
+    await new Promise<void>((resolve) => {
+      const stop = this.onLoaded((asset) => {
+        waiting.delete(asset);
+        if (waiting.size) return;
+        stop();
+        resolve();
+      });
+    });
+  }
+
   /** Hands over a model just read at import, so it isn't read again. */
   prime(asset: string, flat: FlatModel): void {
     const entry = this.entries.get(asset);

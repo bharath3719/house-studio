@@ -62,6 +62,16 @@ export interface ViewportOptions {
   hoverColor?: string;
 }
 
+export interface RenderImageOptions {
+  /** Picture size, px; scaled down to fit the renderer's largest picture if over it. */
+  readonly width: number;
+  readonly height: number;
+  /** Objects under the model root to leave out, with their children (drawing aids). */
+  readonly hide?: (object: Object3D) => boolean;
+  /** A colour behind the model where the scene has no background of its own; transparent if not given. */
+  readonly background?: string | null;
+}
+
 const DEFAULT_CAMERA = new Vector3(14, 11, 16);
 const noRaycast = () => {};
 /** Lamps batched without recompiling materials as they come and go; more than this per kind cost a recompile. */
@@ -512,6 +522,77 @@ export class Viewport {
 
   requestRender(): void {
     this.dirty = true;
+  }
+
+  /** The largest picture side the renderer can draw, px. */
+  get maxImageSize(): number {
+    const backend = this.renderer.backend as {
+      device?: { limits?: { maxTextureDimension2D?: number } };
+      gl?: WebGL2RenderingContext;
+    };
+    const limit =
+      backend.device?.limits?.maxTextureDimension2D ??
+      (backend.gl ? (backend.gl.getParameter(backend.gl.MAX_RENDERBUFFER_SIZE) as number) : undefined);
+    return Math.min(limit ?? 4096, 8192);
+  }
+
+  /**
+   * Renders the view as a PNG at a size of its own (ADR 0013): the same camera, lights, sky and exposure,
+   * with the camera's aspect following the picture and its vertical field of view kept. The grid, selection
+   * and hover outlines and the overlay are left out, as is every object `hide` accepts (and its children).
+   * Drawn into the view's canvas and put straight back within one task, so the view never shows it.
+   */
+  renderImage(options: RenderImageOptions): Promise<Blob> {
+    const fit = Math.min(1, this.maxImageSize / Math.max(options.width, options.height));
+    const width = Math.max(1, Math.round(options.width * fit));
+    const height = Math.max(1, Math.round(options.height * fit));
+    const hidden: Object3D[] = [];
+    const hide = (object: Object3D | null | undefined) => {
+      if (object?.visible) {
+        object.visible = false;
+        hidden.push(object);
+      }
+    };
+    hide(this.grids);
+    hide(this.overlay);
+    for (const lines of this.highlights.values()) for (const line of lines) hide(line);
+    if (options.hide) {
+      const visit = (node: Object3D) => {
+        if (!node.visible) return;
+        if (options.hide!(node)) hide(node);
+        else for (const child of node.children) visit(child);
+      };
+      for (const child of this.modelRoot.children) visit(child);
+    }
+    const background = this.scene.background;
+    if (!background && options.background) this.scene.background = new Color(options.background);
+    const ratio = this.renderer.getPixelRatio();
+    const aspect = this.camera.aspect;
+    let blob: Promise<Blob>;
+    try {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      this.lights.beforeRender(this.camera, this.objects.values(), this.contentVersion);
+      this.renderer.render(this.scene, this.camera);
+      // The canvas is copied when toBlob is called, before anything else draws into it.
+      blob = new Promise((resolve, reject) =>
+        this.canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error("The render couldn't be read."))),
+          "image/png",
+        ),
+      );
+    } finally {
+      for (const object of hidden) object.visible = true;
+      this.scene.background = background;
+      this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(this.size.width, this.size.height, false);
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+      this.requestRender();
+    }
+    return blob;
   }
 
   onStats(listener: (stats: ViewportStats) => void): () => void {

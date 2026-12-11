@@ -18,6 +18,7 @@ import {
   type Transaction,
 } from "@keystone/doc-model";
 import { onlyComments } from "@keystone/file-io";
+import type { Material } from "three";
 import {
   modelPositions,
   Viewport,
@@ -81,6 +82,7 @@ import {
   LAMP_LIMITS,
   lampsOn,
   lightingOf,
+  northTurn,
   siteAt,
   siteOf,
   panoramaSunState,
@@ -130,7 +132,13 @@ import {
 } from "../domain/openingTypes";
 import { layerRoles, loadRememberedRoles, rememberRole } from "../domain/drawingLayers";
 import type { FoundOpening } from "../domain/linework";
-import { buildPlanDrawing, EMPTY_PLAN, PLAN_CUT_HEIGHT, type PlanDrawing } from "../domain/planDrawing";
+import {
+  buildPlanDrawing,
+  EMPTY_PLAN,
+  PLAN_CUT_HEIGHT,
+  type PlanDrawing,
+  type PlanInput,
+} from "../domain/planDrawing";
 import {
   arrangeRoof,
   followFootprint,
@@ -264,7 +272,7 @@ import {
   type WallLine,
 } from "../domain/walls";
 import { Signal } from "../lib/signal";
-import { chooseFiles, openFile, saveFile } from "../project/files";
+import { chooseFiles, chooseSaveTarget, openFile, saveFile, writeSaveTarget } from "../project/files";
 import { decodeProject, encodeProject, projectFileName } from "../project/hsproj";
 import { readDrawing, type DrawingImport } from "../project/importDrawing";
 import { MODEL_SLOW_TRIANGLES, readModel, type ModelImport } from "../project/importModel";
@@ -285,6 +293,20 @@ import { UnderlayDrawings } from "./underlayDrawings";
 import { UnderlayImages } from "./underlayImages";
 import { UnderlayScene } from "./underlayScene";
 import { ModelLibrary } from "./modelLibrary";
+import {
+  encodeGlb,
+  encodeObjZip,
+  encodePlanPdf,
+  EXPORT_FILES,
+  exportFileName,
+  loadExportSettings,
+  renderSize,
+  saveExportSettings,
+  type ExportFormat,
+  type ExportSettings,
+} from "./exports";
+import { defaultPaper, layoutSheets, scaleLabel, type PlanSheets, type SheetLevel } from "./planSheet";
+import { buildExportTree, isDrawingAid, type ExportLevel } from "./sceneExport";
 import { SkyPanoramas, type LoadedSky } from "./skyPanoramas";
 import {
   BlockTool,
@@ -533,6 +555,12 @@ export class Editor {
   readonly pagePick = new Signal<PagePick | null>(null);
   /** Files are being read for import. */
   readonly importing = new Signal<boolean>(false);
+  /** The export dialog is open (ADR 0013). */
+  readonly exportDialog = new Signal<boolean>(false);
+  /** An export is being made. */
+  readonly exporting = new Signal<boolean>(false);
+  /** What the export dialog last chose, remembered per browser. */
+  readonly exportSettings = new Signal<ExportSettings>(loadExportSettings());
 
   private readonly tools: {
     select: SelectTool;
@@ -1023,9 +1051,9 @@ export class Editor {
     return this.store.all().filter(isElement);
   }
 
-  /** Where each dimension on the active level is drawn, with its ends where their walls are now. */
-  dimensionGeometries(): { dim: DimensionEntity; geometry: DimensionGeometry }[] {
-    const dims = this.dimensions();
+  /** Where each dimension on a level (the active one by default) is drawn, with its ends where their walls are now. */
+  dimensionGeometries(levelId = this.level.id): { dim: DimensionEntity; geometry: DimensionGeometry }[] {
+    const dims = this.dimensions(levelId);
     if (!dims.length) return [];
     const ctx = anchorContext(this.walls(), this.sync.outlines, this.openings());
     return dims.map((dim) => {
@@ -3523,12 +3551,21 @@ export class Editor {
       return;
     }
     this.planStale = false;
-    const level = this.level;
+    const drawing = buildPlanDrawing(this.planInput(this.level.id, this.showRoofs));
+    this.planView.setDrawing(drawing);
+    const pictures = this.shownUnderlays().flatMap((u) => underlayCorners(u));
+    this.planView.setUnderlayBounds(pictures.length ? boundsOf(pictures) : null);
+    this.planDrawing.set(drawing);
+  }
+
+  /** What a level's plan is drawn from, as the walls and everything else stand now (roofs overhead if asked). */
+  planInput(levelId: string, roofs: boolean): PlanInput {
+    const level = this.levels().find((l) => l.id === levelId) ?? this.level;
     const walls = this.levelWalls(level.id);
     const ids = new Set(walls.map((w) => w.id));
     const below = levelBelow(this.levels(), level.id);
     const outlines = this.sync.outlines;
-    const drawing = buildPlanDrawing({
+    return {
       walls,
       types: new Map(this.wallTypes().map((t) => [t.id, t])),
       materials: (id) => this.material(id),
@@ -3559,7 +3596,7 @@ export class Editor {
               return geometry ? [geometry] : [];
             })
         : [],
-      roofs: this.showRoofs
+      roofs: roofs
         ? this.roofs()
             .filter((r) => r.level === level.id)
             .flatMap((r) => {
@@ -3574,11 +3611,7 @@ export class Editor {
           })
         : [],
       cutHeight: PLAN_CUT_HEIGHT,
-    });
-    this.planView.setDrawing(drawing);
-    const pictures = this.shownUnderlays().flatMap((u) => underlayCorners(u));
-    this.planView.setUnderlayBounds(pictures.length ? boundsOf(pictures) : null);
-    this.planDrawing.set(drawing);
+    };
   }
 
   private setHover(id: string | null): void {
@@ -3641,6 +3674,184 @@ export class Editor {
       console.error("Save failed", error);
       this.showNotice("Couldn't save the file.", "error");
     }
+  }
+
+  // ── Exports (ADR 0013) ────────────────────────────────────────
+
+  /** Opens the export dialog, on a format if given. */
+  openExport(format?: ExportFormat): void {
+    this.finishToolWork();
+    if (format) this.updateExportSettings({ format });
+    this.exportDialog.set(true);
+  }
+
+  closeExport(): void {
+    this.exportDialog.set(false);
+  }
+
+  /** Changes the export dialog's choices, remembering them in the browser. */
+  updateExportSettings(change: Partial<ExportSettings>): void {
+    const next = { ...this.exportSettings.get(), ...change };
+    this.exportSettings.set(next);
+    saveExportSettings(next);
+  }
+
+  /**
+   * Exports the project in a format with the dialog's choices: asks where to save first (browsers show their
+   * save dialog only straight after a click), then makes the file. True if a file was saved or downloaded.
+   */
+  async exportFile(format: ExportFormat = this.exportSettings.get().format): Promise<boolean> {
+    if (this.exporting.get()) return false;
+    this.finishToolWork();
+    const settings = this.exportSettings.get();
+    const name = exportFileName(this.project.name, format);
+    const type = EXPORT_FILES[format];
+    const warnings: string[] = [];
+    this.exporting.set(true);
+    try {
+      const empty = this.exportEmpty(format, settings);
+      if (empty) {
+        this.showNotice(empty, "error");
+        return false;
+      }
+      const target = await chooseSaveTarget(name, type);
+      if (target === "cancelled") return false;
+      const bytes = await this.exportBytes(format, settings, warnings);
+      const result = await writeSaveTarget(bytes, name, target, type);
+      const done = result.status === "saved" ? `Exported ${result.handle.name}` : `Downloaded ${name}`;
+      this.showNotice([done, ...warnings].join(". "), warnings.length ? "error" : "info");
+      return true;
+    } catch (error) {
+      console.error("Export failed", error);
+      this.showNotice("Couldn't export the file.", "error");
+      return false;
+    } finally {
+      this.exporting.set(false);
+    }
+  }
+
+  /** Why there's nothing to export in a format, or null if there is something. */
+  private exportEmpty(format: ExportFormat, settings: ExportSettings): string | null {
+    if (format === "pdf")
+      return this.planSheets(settings.plan) ? null : "There's no plan to export yet: draw some walls first.";
+    if (format === "png") return null;
+    const levels = settings.model.levels === "active" ? [this.level] : this.levels();
+    const ids = new Set(levels.map((l) => l.id));
+    const any = this.sync.exportEntries().some((e) => ids.has(e.level));
+    return any ? null : "There's nothing to export yet: draw some walls first.";
+  }
+
+  private async exportBytes(
+    format: ExportFormat,
+    settings: ExportSettings,
+    warnings: string[],
+  ): Promise<Uint8Array> {
+    if (format === "pdf") {
+      const sheets = this.planSheets(settings.plan)!;
+      if (!sheets.fits)
+        warnings.push(
+          `The plan runs off ${sheets.paper.label} paper at ${scaleLabel(sheets.scale, this.units)}: choose bigger paper or a smaller scale`,
+        );
+      return encodePlanPdf(sheets, this.project.name, this.units);
+    }
+    if (format === "png") return this.renderPng(settings.render);
+    const m = settings.model;
+    const levels = m.levels === "active" ? [this.level] : this.levels();
+    const ids = new Set(levels.map((l) => l.id));
+    // Imported models show as boxes until they've loaded: wait for them.
+    const assets = this.furniture()
+      .filter((f) => ids.has(f.level))
+      .flatMap((f) => furnitureItem(f.item).model?.asset ?? []);
+    await this.modelLibrary.settled(assets);
+    const tree = buildExportTree(this.exportLevels(levels, m), {
+      materialName: (material) => this.exportMaterialName(material),
+      lights: format === "glb" && m.lights,
+    });
+    return format === "glb"
+      ? encodeGlb(tree, this.project.name)
+      : encodeObjZip(tree, this.project.name, m.up);
+  }
+
+  /** Each level's elements in the scene, walls first, with their names, and its slabs and ceilings. */
+  private exportLevels(levels: readonly LevelEntity[], m: ExportSettings["model"]): ExportLevel[] {
+    const order = ["Wall", "Opening", "Room", "Stair", "Roof", "Block", "Furniture"];
+    const rank = (kind: string) => (order.includes(kind) ? order.indexOf(kind) : order.length);
+    const entries = this.sync.exportEntries();
+    return levels.map((level) => {
+      const elements = entries
+        .filter((e) => e.level === level.id && (m.roofs || !e.roof))
+        .flatMap((e) => {
+          const entity = this.store.get(e.id);
+          const object = this.viewport.get(e.id);
+          if (!entity || !object || (!m.furniture && isFurniture(entity))) return [];
+          const name = "name" in entity && typeof entity.name === "string" ? entity.name : entity.kind;
+          return [{ kind: entity.kind, name: isRoom(entity) ? `${name} floor` : name, object }];
+        })
+        .sort(
+          (a, b) => rank(a.kind) - rank(b.kind) || a.name.localeCompare(b.name, undefined, { numeric: true }),
+        );
+      const slabs = this.sync.levelGroup(level.id);
+      return { name: level.name, elements, ...(slabs ? { slabs } : {}) };
+    });
+  }
+
+  /** A scene material's name for people: a library material by its name, a model's by its file's. */
+  private exportMaterialName(material: Material): string {
+    const named = material.userData.exportName;
+    if (typeof named === "string") return named;
+    if (typeof material.userData.glow === "number") return "Lamp diffuser";
+    const id = material.name;
+    if (!id) return "Material";
+    const own = this.store.get(id);
+    if (isMaterial(own)) return own.name;
+    return libraryMaterial(id)?.name ?? id;
+  }
+
+  /** The 3D view rendered as a PNG at the size chosen, without drawing aids or underlays. */
+  private async renderPng(r: ExportSettings["render"]): Promise<Uint8Array> {
+    const canvas = this.viewport.canvas;
+    const size = renderSize(r.size, { width: canvas.clientWidth, height: canvas.clientHeight });
+    const underlays = new Set(
+      this.store
+        .all()
+        .filter(isUnderlay)
+        .map((u) => this.viewport.get(u.id)),
+    );
+    const transparent = r.transparent && !this.viewport.sunlit;
+    const background = transparent
+      ? null
+      : getComputedStyle(document.documentElement).getPropertyValue("--viewport-bg").trim() || "#e8ebf0";
+    const blob = await this.viewport.renderImage({
+      ...size,
+      background,
+      hide: (node) =>
+        underlays.has(node) || (isDrawingAid(node) && (!r.edges || !(node as { isLine?: boolean }).isLine)),
+    });
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+
+  /** The plan sheets a PDF export would print with these choices, or null if no level has a plan to print. */
+  planSheets(p: ExportSettings["plan"]): PlanSheets | null {
+    const units = this.units;
+    const levels: SheetLevel[] = (p.levels === "active" ? [this.level] : this.levels())
+      .map((level) => ({
+        name: level.name,
+        drawing: buildPlanDrawing(this.planInput(level.id, true)),
+        rooms: this.roomInfos(level.id).map((r) => ({ name: r.name, area: r.area, label: r.label })),
+        dimensions: this.dimensionGeometries(level.id).map((d) => d.geometry),
+      }))
+      .filter((level) => level.drawing.items.some((item) => item.style !== "under"));
+    if (!levels.length) return null;
+    const date = new Intl.DateTimeFormat(units === "metric" ? "en-GB" : "en-US", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(new Date());
+    return layoutSheets(
+      levels,
+      { ...p, paper: p.paper ?? defaultPaper(units) },
+      { project: this.project.name, units, date, northTurn: northTurn(this.site.north) },
+    );
   }
 
   async openFromFile(): Promise<void> {
@@ -3986,6 +4197,8 @@ export class Editor {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (isEditable(e.target, e.key)) return;
+    // The export dialog has the keyboard while it's open.
+    if (this.exportDialog.get()) return;
     this.onModifierChange(e);
     if (this.tool.onKeyDown?.(e)) {
       e.preventDefault();
@@ -3999,6 +4212,7 @@ export class Editor {
         y: () => this.redo(),
         s: () => void this.saveToFile(e.shiftKey),
         o: () => void this.openFromFile(),
+        e: () => this.openExport(),
         a: () => this.selectAll(),
       };
       const action = actions[key];

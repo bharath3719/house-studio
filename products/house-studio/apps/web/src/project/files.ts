@@ -22,8 +22,64 @@ const TYPES: FilePickerType[] = [
 
 const isAbort = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 
+/** A kind of file to save: what the save dialog calls it, its MIME type and its extension. */
+export interface SaveType {
+  readonly description: string;
+  readonly mime: string;
+  readonly extension: string;
+}
+
+export const PROJECT_TYPE: SaveType = {
+  description: "House Studio project",
+  mime: HSPROJ_MIME,
+  extension: HSPROJ_EXTENSION,
+};
+
 export type SaveResult =
   { status: "saved"; handle: FileSystemFileHandle } | { status: "downloaded" } | { status: "cancelled" };
+
+/**
+ * Asks where to save a file before it's made: browsers show their save dialog only straight after a click,
+ * and making an export can take longer than that. Null where there's no save dialog (the file will be
+ * downloaded instead).
+ */
+export async function chooseSaveTarget(
+  suggestedName: string,
+  type: SaveType,
+): Promise<FileSystemFileHandle | null | "cancelled"> {
+  const picker = (window as PickerWindow).showSaveFilePicker;
+  if (!picker) return null;
+  try {
+    return await picker({
+      suggestedName,
+      types: [{ description: type.description, accept: { [type.mime]: [type.extension] } }],
+    });
+  } catch (error) {
+    if (isAbort(error)) return "cancelled";
+    throw error;
+  }
+}
+
+/** Writes bytes to a file chosen with {@link chooseSaveTarget}, or downloads them where there was none. */
+export async function writeSaveTarget(
+  bytes: Uint8Array,
+  suggestedName: string,
+  target: FileSystemFileHandle | null,
+  type: SaveType,
+): Promise<SaveResult> {
+  const data = new Uint8Array(bytes);
+  if (target) {
+    const writable = await target.createWritable();
+    await writable.write(data);
+    await writable.close();
+    return { status: "saved", handle: target };
+  }
+  const url = URL.createObjectURL(new Blob([data], { type: type.mime }));
+  const link = Object.assign(document.createElement("a"), { href: url, download: suggestedName });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return { status: "downloaded" };
+}
 
 /**
  * Saves bytes to a file. Writes to `handle` if given; otherwise asks where to save
@@ -33,29 +89,11 @@ export async function saveFile(
   bytes: Uint8Array,
   suggestedName: string,
   handle: FileSystemFileHandle | null,
+  type: SaveType = PROJECT_TYPE,
 ): Promise<SaveResult> {
-  const data = new Uint8Array(bytes);
-  const picker = (window as PickerWindow).showSaveFilePicker;
-  let target = handle;
-  if (!target && picker) {
-    try {
-      target = await picker({ suggestedName, types: TYPES });
-    } catch (error) {
-      if (isAbort(error)) return { status: "cancelled" };
-      throw error;
-    }
-  }
-  if (target) {
-    const writable = await target.createWritable();
-    await writable.write(data);
-    await writable.close();
-    return { status: "saved", handle: target };
-  }
-  const url = URL.createObjectURL(new Blob([data], { type: HSPROJ_MIME }));
-  const link = Object.assign(document.createElement("a"), { href: url, download: suggestedName });
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  return { status: "downloaded" };
+  const target = handle ?? (await chooseSaveTarget(suggestedName, type));
+  if (target === "cancelled") return { status: "cancelled" };
+  return writeSaveTarget(bytes, suggestedName, target, type);
 }
 
 export interface OpenedFile {
