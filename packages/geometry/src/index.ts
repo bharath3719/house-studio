@@ -52,6 +52,7 @@ export {
   type Region,
 } from "./regions";
 export { planarUVs } from "./uv";
+export { silhouette, type SilhouetteOptions } from "./silhouette";
 export {
   straightSkeleton,
   type SkeletonArc,

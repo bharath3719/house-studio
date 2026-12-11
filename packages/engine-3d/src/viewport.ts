@@ -302,7 +302,10 @@ export class Viewport {
     });
     const lines: LineSegments[] = [];
     for (const mesh of meshes) {
-      const edges = new EdgesGeometry(mesh.geometry, 25);
+      // Content can hand over an outline of its own (an imported model's shared edges, or a box for a
+      // heavy one), which stays its own; otherwise one is made from the mesh.
+      const shared = mesh.userData.outline as BufferGeometry | undefined;
+      const edges = shared ?? new EdgesGeometry(mesh.geometry, 25);
       const materials = selected
         ? [this.selectedMaterial, this.selectedHiddenMaterial]
         : [this.hoverMaterial];
@@ -311,6 +314,7 @@ export class Viewport {
         line.userData.helper = true;
         line.renderOrder = material.depthTest ? 5 : 6;
         line.raycast = noRaycast;
+        if (shared) line.userData.sharedGeometry = true;
         mesh.add(line);
         lines.push(line);
       }
@@ -324,7 +328,7 @@ export class Viewport {
     const geometries = new Set<BufferGeometry>();
     for (const line of lines) {
       line.removeFromParent();
-      geometries.add(line.geometry);
+      if (!line.userData.sharedGeometry) geometries.add(line.geometry);
     }
     for (const g of geometries) g.dispose();
     this.highlights.delete(id);

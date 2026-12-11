@@ -36,6 +36,20 @@ export interface LightingSettings {
   /** Brighter or darker than the automatic exposure, stops. */
   readonly exposure?: number;
   readonly interior?: InteriorLights;
+  /**
+   * A photographed sky (an HDRI) in place of the procedural one (ADR 0012). Its sun sets the sun light, so
+   * the date and time don't move it.
+   */
+  readonly hdri?: SkyPicture;
+}
+
+/** An HDRI panorama shown as the sky: an RGBE asset, what to call it, and how far it's turned. */
+export interface SkyPicture {
+  /** The asset holding the panorama as a Radiance `.hdr` (see `AssetStore`). */
+  readonly asset: string;
+  readonly name: string;
+  /** Turn about the vertical, radians counter-clockwise seen from above. */
+  readonly turn: number;
 }
 
 /** Project-wide settings. Exactly one per document, with a fixed id. */
@@ -175,10 +189,17 @@ export interface FurnitureLight {
   readonly kelvin?: number;
 }
 
-/** A piece of furniture's two finishes: its main material and its trim (legs, handles, frame, taps). */
+/** A slot for one of an imported model's own materials, by its index: `m0`, `m1`, … (ADR 0012). */
+export type ModelSlot = `m${number}`;
+
+/**
+ * A piece of furniture's finishes: its main material and its trim (legs, handles, frame, taps), or for a
+ * piece of an imported model, one per material of the model.
+ */
 export interface FurnitureFinishes {
   readonly main?: string;
   readonly trim?: string;
+  readonly [slot: ModelSlot]: string | undefined;
 }
 
 /** One layer of a wall type: a material (see `materials.ts`) and how thick it is. */
@@ -447,6 +468,39 @@ export interface UnderlayEntity extends Entity {
   readonly drawing?: UnderlayDrawing;
 }
 
+/** The model file formats House Studio imports. */
+export type ModelFormat = "glb" | "gltf" | "obj" | "fbx" | "stl";
+/** Which of a model file's axes points up. */
+export type ModelUp = "+y" | "-y" | "+z" | "-z" | "+x" | "-x";
+/** Furniture stands against walls like catalog pieces; reference geometry stays where its file puts it. */
+export type ModelUse = "furniture" | "reference";
+
+/**
+ * An imported 3D model (ADR 0012): the converted GLB is an asset beside the document, and pieces of
+ * furniture show it with `item: "model:<id>"`. Its bounds and outline are measured from the asset at import,
+ * facts about bytes that never change. Models are library entries: not elements, never picked in a view.
+ */
+export interface ModelEntity extends Entity {
+  readonly kind: "Model";
+  readonly name: string;
+  /** The asset holding the model as a GLB, in the file's own units and axes. */
+  readonly asset: string;
+  /** The format it was imported from. */
+  readonly format: ModelFormat;
+  /** Model mm per unit of the file. */
+  readonly unit: number;
+  /** The file's axis that points up; the plan's frame has z up and the model's front facing −y. */
+  readonly up: ModelUp;
+  /** Its box at its own size in the plan's frame (after `up` and `unit`), mm, around the file's origin. */
+  readonly bounds: { readonly min: Vec3; readonly max: Vec3 };
+  /** Its outline seen from above at its own size: closed rings around the middle of its footprint, mm. */
+  readonly outline: readonly (readonly Vec2[])[];
+  /** Its materials' names; slot `m<i>` is material i. */
+  readonly materials: readonly string[];
+  readonly triangles: number;
+  readonly use: ModelUse;
+}
+
 /** What a CAD layer draws, where that matters for making walls from it. */
 export type LayerRole = "walls" | "doors" | "windows";
 
@@ -475,7 +529,8 @@ export type HouseEntity =
   | StairEntity
   | FurnitureEntity
   | DimensionEntity
-  | UnderlayEntity;
+  | UnderlayEntity
+  | ModelEntity;
 /**
  * Entities the user places (counted and deletable), as opposed to settings, levels and rooms. All but
  * roofs can be moved; roofs follow the walls they stand on.
@@ -573,7 +628,10 @@ export const HOUSE_SCHEMA: Schema = {
   // have none, so they upgrade unchanged (ADR 0010).
   // v13 (M3 slice 2): underlays can be CAD drawings (DXF files) with layer settings; the field is optional,
   // so v12 documents upgrade unchanged (ADR 0011).
-  version: 13,
+  // v14 (M3 slice 3): adds Model entities for imported models, pieces of furniture showing them, finishes
+  // on their materials, and an HDRI sky in the lighting; v13 documents have none, so they upgrade unchanged
+  // (ADR 0012).
+  version: 14,
   migrations: {
     1: (doc) => doc,
     2: (doc) => doc,
@@ -595,6 +653,7 @@ export const HOUSE_SCHEMA: Schema = {
     10: (doc) => doc,
     11: (doc) => doc,
     12: (doc) => doc,
+    13: (doc) => doc,
   },
 };
 
@@ -613,6 +672,7 @@ export const isElement = (e: Entity | undefined): e is ElementEntity =>
 export const isDimension = (e: Entity | undefined): e is DimensionEntity => e?.kind === "Dimension";
 export const isAnnotation = (e: Entity | undefined): e is AnnotationEntity => isDimension(e);
 export const isUnderlay = (e: Entity | undefined): e is UnderlayEntity => e?.kind === "Underlay";
+export const isModel = (e: Entity | undefined): e is ModelEntity => e?.kind === "Model";
 export const isSelectable = (e: Entity | undefined): e is SelectableEntity =>
   isElement(e) || isRoom(e) || isAnnotation(e);
 /** Entities the user can delete directly: elements, annotations and underlays (rooms follow their walls). */
@@ -819,6 +879,26 @@ export function createUnderlay(
   };
 }
 
+export function createModel(
+  init: Partial<Omit<ModelEntity, "kind">> &
+    Pick<ModelEntity, "asset" | "format" | "unit" | "up" | "bounds" | "outline" | "materials" | "triangles">,
+): ModelEntity {
+  return {
+    id: init.id ?? createId("model"),
+    kind: "Model",
+    name: init.name ?? "Model",
+    asset: init.asset,
+    format: init.format,
+    unit: init.unit,
+    up: init.up,
+    bounds: init.bounds,
+    outline: init.outline,
+    materials: init.materials,
+    triangles: init.triangles,
+    use: init.use ?? "furniture",
+  };
+}
+
 /**
  * Makes a loaded document well-formed: adds a Project entity and a level if there are none, puts
  * walls, blocks, rooms, roofs, stairs, furniture, dimensions and underlays whose level is missing on the lowest level, drops openings
@@ -860,7 +940,7 @@ export function ensureProject(entities: readonly HouseEntity[]): HouseEntity[] {
 
 /** "Block 3" if "Block 1" and "Block 2" exist. */
 export function nextName(prefix: string, existing: Iterable<string>): string {
-  const pattern = new RegExp(`^${prefix} (\\d+)$`);
+  const pattern = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (\\d+)$`);
   let max = 0;
   for (const name of existing) {
     const n = Number(pattern.exec(name)?.[1] ?? 0);

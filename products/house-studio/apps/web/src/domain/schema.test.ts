@@ -22,6 +22,7 @@ import {
   isRoom,
   isStair,
   isWall,
+  nextName,
   ROOF_DEFAULTS,
   STAIR_DEFAULTS,
   type HouseEntity,
@@ -204,5 +205,15 @@ describe("opening types", () => {
 
   it("falls back to a single door for unknown types", () => {
     expect(openingType("from-the-future").id).toBe("door-single");
+  });
+});
+
+describe("names", () => {
+  it("numbers names after the highest so far, even for names with brackets and dots from files", () => {
+    expect(nextName("Wall", ["Wall 1", "Wall 3", "Window 7"])).toBe("Wall 4");
+    expect(nextName("chair (v2).final", ["chair (v2).final 2", "chairXv2Yfinal 9"])).toBe(
+      "chair (v2).final 3",
+    );
+    expect(nextName("[odd", [])).toBe("[odd 1");
   });
 });

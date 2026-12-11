@@ -16,6 +16,7 @@ To change a decision, write a new ADR and mark the old one `Superseded by NNNN`.
 | [0009](0009-lighting-sun-sky-and-light-fittings.md)        | house-studio lighting: the site's sun and sky, and light fittings                 | Proposed |
 | [0010](0010-underlays-and-project-assets.md)               | house-studio underlays over images kept as content-addressed assets               | Proposed |
 | [0011](0011-dxf-drawings-as-underlays.md)                  | house-studio DXF drawings as underlays, with layer roles and walls found in them  | Proposed |
+| [0012](0012-imported-models-and-hdri-skies.md)             | house-studio imported models as GLB assets placed as furniture; HDRI skies        | Proposed |
 
 ## Template
 

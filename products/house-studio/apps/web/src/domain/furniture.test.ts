@@ -36,8 +36,8 @@ describe("furniture catalog", () => {
       if (item.slots.trim) expect(libraryMaterial(item.slots.trim.material), `${item.id} trim`).toBeDefined();
       for (let k = 0; k < 3; k++) expect(item.size[k]).toBeGreaterThanOrEqual(item.min[k]!);
     }
-    // Every category has something in it.
-    for (const c of FURNITURE_CATEGORIES)
+    // Every category has something in it, but Imported, which holds the project's own models.
+    for (const c of FURNITURE_CATEGORIES.filter((c) => c.id !== "imported"))
       expect(FURNITURE_CATALOG.some((i) => i.category === c.id)).toBe(true);
   });
 

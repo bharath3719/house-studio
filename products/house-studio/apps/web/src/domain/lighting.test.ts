@@ -14,6 +14,7 @@ import {
   lightingOf,
   northFromTurn,
   northTurn,
+  panoramaSunState,
   parseClock,
   parseCoordinate,
   PLACES,
@@ -109,6 +110,7 @@ describe("the moment", () => {
       sky: "clear",
       exposure: 0,
       interior: "auto",
+      hdri: null,
     });
     const chosen = lightingOf(
       { ...project, lighting: { date: "2026-06-21", time: 600, sky: "overcast" } },
@@ -303,5 +305,33 @@ describe("schema v11", () => {
     const project = createProject({ site: siteAt("Lisbon")!, lighting: { sky: "hazy" } });
     expect(project.site?.place).toBe("Lisbon");
     expect(project.lighting).toEqual({ sky: "hazy" });
+  });
+});
+
+describe("an HDRI sky's sun", () => {
+  const site = { ...defaultSite(), north: Math.PI / 2 };
+  const base = sunState(site, { date: "2026-06-21", time: 720 });
+
+  it("comes from the picture, turned with it, and keeps the day's sunrise and sunset", () => {
+    // In the panorama's frame (Three's: y up), +x low in the sky; the plan's north is up the screen (+y).
+    const low = [Math.cos(20 * DEG), Math.sin(20 * DEG), 0] as const;
+    const east = panoramaSunState(base, low, 0, site.north);
+    expect(east.altitude / DEG).toBeCloseTo(20);
+    expect(east.azimuth / DEG).toBeCloseTo(90);
+    expect(east.direction[0]).toBeCloseTo(Math.cos(20 * DEG));
+    expect(east.sunrise).toBe(base.sunrise);
+    // A quarter turn anticlockwise from above takes it from east to north.
+    const north = panoramaSunState(base, low, Math.PI / 2, site.north);
+    expect(north.azimuth / DEG).toBeCloseTo(0);
+    expect(north.direction[1]).toBeCloseTo(Math.cos(20 * DEG));
+    // It agrees with the sun direction worked out from its azimuth and altitude.
+    const again = sunDirection(north.azimuth, north.altitude, site.north);
+    again.forEach((v, i) => expect(v).toBeCloseTo(north.direction[i]!));
+  });
+
+  it("stands straight up for a sun at the top of the picture", () => {
+    const up = panoramaSunState(base, [0, 2, 0], 1, site.north);
+    expect(up.altitude / DEG).toBeCloseTo(90);
+    expect(up.direction[2]).toBeCloseTo(1);
   });
 });

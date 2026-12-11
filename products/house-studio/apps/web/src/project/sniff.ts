@@ -1,4 +1,4 @@
-import { sniffDxf } from "@keystone/file-io";
+import { sniffDxf, sniffModel, sniffPanorama } from "@keystone/file-io";
 
 /**
  * What a file is, decided from its first bytes (magic numbers), never from its name alone (IMPORT-PIPELINE §2).
@@ -16,7 +16,21 @@ export type FileKind =
   | "hsproj"
   | "dxf"
   | "dxfBinary"
+  | "glb"
+  | "gltf"
+  | "obj"
+  | "mtl"
+  | "fbx"
+  | "stl"
+  | "hdr"
+  | "exr"
   | "unknown";
+
+/** 3D model formats House Studio imports (ADR 0012). */
+export const MODEL_KINDS: ReadonlySet<FileKind> = new Set(["glb", "gltf", "obj", "fbx", "stl"]);
+/** Model kinds, narrowed. */
+export const isModelKind = (kind: FileKind): kind is "glb" | "gltf" | "obj" | "fbx" | "stl" =>
+  MODEL_KINDS.has(kind);
 
 /** Images every browser House Studio runs in can decode. */
 export const BROWSER_IMAGES: ReadonlySet<FileKind> = new Set(["png", "jpeg", "webp", "gif", "bmp", "avif"]);
@@ -46,8 +60,11 @@ const ascii = (bytes: Uint8Array, at: number, text: string) =>
 /** How many first bytes {@link sniff} wants: a DXF may start with comments. */
 export const SNIFF_BYTES = 512;
 
-/** Identifies a file by its first bytes ({@link SNIFF_BYTES} of them). */
-export function sniff(head: Uint8Array): FileKind {
+/**
+ * Identifies a file by its first bytes ({@link SNIFF_BYTES} of them). `size`, the whole file's, tells binary
+ * STL files apart.
+ */
+export function sniff(head: Uint8Array, size?: number): FileKind {
   if (startsWith(head, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "png";
   if (startsWith(head, 0, [0xff, 0xd8, 0xff])) return "jpeg";
   if (ascii(head, 0, "RIFF") && ascii(head, 8, "WEBP")) return "webp";
@@ -63,9 +80,11 @@ export function sniff(head: Uint8Array): FileKind {
     if (["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"].includes(brand)) return "heic";
   }
   if (startsWith(head, 0, [0x50, 0x4b, 0x03, 0x04])) return "hsproj";
+  const panorama = sniffPanorama(head);
+  if (panorama) return panorama;
   const dxf = sniffDxf(head);
   if (dxf) return dxf === "binary" ? "dxfBinary" : "dxf";
-  return "unknown";
+  return sniffModel(head, size) ?? "unknown";
 }
 
 /** Whether a file's bytes are already compressed, so zipping them again gains nothing. */

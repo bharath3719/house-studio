@@ -18,3 +18,13 @@ export {
   type DxfUnits,
   type Point,
 } from "./dxf";
+export {
+  decodeRgbe,
+  encodeRgbe,
+  HdrError,
+  shrinkHdr,
+  sniffPanorama,
+  type HdrErrorReason,
+  type HdrImage,
+} from "./hdr";
+export { onlyComments, sniffModel, type ModelFormat } from "./models";

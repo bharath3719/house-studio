@@ -1,4 +1,4 @@
-import { CommitInput, Field, Icon, Panel, Segmented, Select } from "@keystone/ui";
+import { Button, CommitInput, Field, Icon, Panel, Segmented, Select } from "@keystone/ui";
 import { furnitureItem } from "../domain/furnitureCatalog";
 import {
   EXPOSURE_LIMITS,
@@ -79,12 +79,52 @@ function DateInput({ editor, testId, id }: { editor: Editor; testId: string; id?
   );
 }
 
-/** Over the 3D view while the sun lights it: the day and the time, which drag through the day. */
+/** Degrees, 0 to 359, for the sky's turn. */
+const turnDegrees = (radians: number) => Math.round((((radians * 180) / Math.PI) % 360) + 360) % 360;
+
+/** The HDRI sky's turn as a slider: the picture and its sun go round together. */
+function SkyTurn({ editor, testId, id }: { editor: Editor; testId: string; id?: string }) {
+  const hdri = editor.lighting.hdri;
+  if (!hdri) return null;
+  return (
+    <span className="sky-turn">
+      <input
+        id={id}
+        type="range"
+        data-testid={testId}
+        aria-label={id ? undefined : "Turn the sky"}
+        min={0}
+        max={359}
+        step={1}
+        value={turnDegrees(hdri.turn)}
+        onChange={(e) => editor.turnSky((Number(e.currentTarget.value) * Math.PI) / 180, "sky-turn")}
+      />
+      <output>{turnDegrees(hdri.turn)}°</output>
+    </span>
+  );
+}
+
+/**
+ * Over the 3D view while the sun lights it: the day and the time, which drag through the day; with an HDRI
+ * sky that has its own sun, the sky's name and its turn instead.
+ */
 export function SunBar() {
   const editor = useEditor();
   useSignal(editor.state);
   const lighting = editor.lighting;
   const sun = editor.sunState();
+  const shown = editor.shownSky();
+  if (shown?.sky?.light.sun)
+    return (
+      <div className="sun-bar" data-testid="sun-bar" aria-label="Sun">
+        <Icon name="image" size={16} />
+        <span className="sun-bar__place" title="The sky picture: change it in the Sun and sky panel">
+          {shown.picture.name}
+        </span>
+        <SkyTurn editor={editor} testId="sun-bar-sky-turn" />
+        <span className="sun-bar__facts">The picture's sun lights the house</span>
+      </div>
+    );
   return (
     <div className="sun-bar" data-testid="sun-bar" aria-label="Sun">
       <Icon name="sun" size={16} />
@@ -145,7 +185,10 @@ export function SunPanel() {
   const site = editor.site;
   const lighting = editor.lighting;
   const sun = editor.sunState();
+  const shown = editor.shownSky();
+  const pictureSun = !!shown?.sky?.light.sun;
   const degrees = (radians: number) => `${((radians * 180) / Math.PI).toFixed(1)}°`;
+  const importing = useSignal(editor.importing);
   return (
     <Panel title="Sun and sky">
       <Field label="3D light">
@@ -159,6 +202,39 @@ export function SunPanel() {
           />
         )}
       </Field>
+      <Field label="Sky picture">
+        {() =>
+          shown ? (
+            <span className="sky-picture" data-testid="sky-picture">
+              <Icon name="image" size={14} />
+              <span className="sky-picture__name" data-testid="sky-picture-name" title={shown.picture.name}>
+                {shown.picture.name}
+              </span>
+              <Button
+                icon="close"
+                variant="ghost"
+                aria-label="Remove the sky picture"
+                data-testid="sky-remove"
+                title="Go back to the modelled sky"
+                onClick={() => editor.removeSky()}
+              />
+            </span>
+          ) : (
+            <Button
+              icon="import"
+              data-testid="sky-import"
+              disabled={importing}
+              title="Use an HDRI panorama (.hdr or .exr) as the sky and its light"
+              onClick={() => void editor.importSkyFromFile()}
+            >
+              Import HDRI
+            </Button>
+          )
+        }
+      </Field>
+      {shown ? (
+        <Field label="Turn sky">{(id) => <SkyTurn editor={editor} testId="sky-turn" id={id} />}</Field>
+      ) : null}
       <Field label="Place">
         {(id) => (
           <Select
@@ -225,17 +301,19 @@ export function SunPanel() {
           />
         )}
       </Field>
-      <Field label="Sky">
-        {() => (
-          <Segmented
-            label="Sky"
-            testId="lighting-sky"
-            value={lighting.sky}
-            options={SKY_OPTIONS}
-            onChange={(sky) => editor.updateLighting({ sky }, "Change the sky")}
-          />
-        )}
-      </Field>
+      {shown ? null : (
+        <Field label="Sky">
+          {() => (
+            <Segmented
+              label="Sky"
+              testId="lighting-sky"
+              value={lighting.sky}
+              options={SKY_OPTIONS}
+              onChange={(sky) => editor.updateLighting({ sky }, "Change the sky")}
+            />
+          )}
+        </Field>
+      )}
       <Field label="Exposure">
         {(id) => (
           <span className="exposure">
@@ -280,11 +358,16 @@ export function SunPanel() {
           {degrees(((sun.azimuth % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI))} from north
         </dd>
         <dt>Day</dt>
-        <dd data-testid="sun-times">{sunTimesText(sun)}</dd>
+        <dd data-testid="sun-times">{pictureSun ? "From the sky picture" : sunTimesText(sun)}</dd>
       </dl>
       <p className="inspector__hint">
-        Exposure adjusts itself to the light, like a camera; nudge it here. Lamps in light fittings shine in
-        the sun view; on Auto they come on as the sun goes down.
+        {shown
+          ? shown.status === "missing" || shown.status === "failed"
+            ? "The sky picture couldn't be read, so the modelled sky shows. Import it again."
+            : pictureSun
+              ? "The picture's sun lights the house: turn the sky to move it. Its light is scaled to a real sky's; nudge the exposure here."
+              : "The picture has no sun bright enough to cast shadows, so the light is overcast at the chosen time."
+          : "Exposure adjusts itself to the light, like a camera; nudge it here. Lamps in light fittings shine in the sun view; on Auto they come on as the sun goes down."}
       </p>
     </Panel>
   );

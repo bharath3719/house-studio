@@ -29,9 +29,10 @@ import {
   SRGBColorSpace,
   type Material,
 } from "three";
-import { furnitureItem } from "../domain/furnitureCatalog";
+import { furnitureItem, UNKNOWN_ITEM, type FurnitureItem } from "../domain/furnitureCatalog";
 import { furnitureMesh } from "../domain/furnitureModel";
 import { defaultCeilingHeight, levelAbove } from "../domain/levels";
+import { modelFitMatrix, modelSlot } from "../domain/models";
 import { fittingLight, glowLuminance, type FittingLight } from "../domain/lighting";
 import {
   cutColor,
@@ -71,6 +72,7 @@ import {
   isBlock,
   isDimension,
   isFurniture,
+  isModel,
   isLevel,
   isOpening,
   isRoof,
@@ -94,6 +96,7 @@ import { buildWallMesh, type WallSurface } from "../domain/wallMesh";
 import { faceMaterials, isWallType, layerBands, type LayerBand } from "../domain/wallTypes";
 import { solveWallGraph, wallLength, wallOffsets, wallsByLevel, type WallOutline } from "../domain/walls";
 import { FinishMaterials } from "./materialTextures";
+import type { ModelLibrary } from "./modelLibrary";
 
 const noRaycast = () => {};
 
@@ -380,10 +383,20 @@ export class SceneSync {
   private visible: (levelId: string) => boolean = () => true;
   private roofsShown = true;
 
+  private readonly stopModels: () => void;
+
   constructor(
     private readonly viewport: Viewport,
     private readonly source: SceneSource,
-  ) {}
+    /** Imported models' meshes (ADR 0012), shared by their pieces. */
+    private readonly models: ModelLibrary,
+  ) {
+    // A model that finishes loading takes the place of its pieces' placeholder boxes.
+    this.stopModels = models.onLoaded((asset) => {
+      for (const piece of this.source.furniture())
+        if (furnitureItem(piece.item).model?.asset === asset) this.upsertFurniture(piece);
+    });
+  }
 
   /** Openings that don't fit in their wall as placed, so aren't cut. */
   get conflicts(): ReadonlySet<string> {
@@ -476,6 +489,10 @@ export class SceneSync {
       else if (isFurniture(before) || isFurniture(after)) {
         if (isFurniture(after)) this.upsertFurniture(after);
         else this.removeFurniture(id);
+      } else if (isModel(before) || isModel(after)) {
+        // A model's units, up axis or size changed: its pieces show it anew.
+        const item = `model:${id}`;
+        for (const piece of this.source.furniture()) if (piece.item === item) this.upsertFurniture(piece);
       } else if (isBlock(after)) this.upsertBlock(after);
       else if (!after) this.removeBlock(id);
     }
@@ -533,10 +550,10 @@ export class SceneSync {
   // ── Furniture ─────────────────────────────────────────────────
 
   /** A piece's shape for its item and size, built once and shared by every piece like it. */
-  private furnitureShape(key: string, piece: FurnitureEntity): SharedFurniture {
+  private furnitureShape(key: string, piece: FurnitureEntity, item: FurnitureItem): SharedFurniture {
     let shared = this.furnitureShapes.get(key);
     if (shared) return shared;
-    const mesh = furnitureMesh(furnitureItem(piece.item).parts(piece.size));
+    const mesh = furnitureMesh(item.parts(piece.size));
     const pieces = mesh.groups.map((group): FurniturePiece => {
       const positions = mesh.positions.slice(group.start * 3, (group.start + group.count) * 3);
       const normals = mesh.normals.slice(group.start * 3, (group.start + group.count) * 3);
@@ -628,13 +645,20 @@ export class SceneSync {
    * the shared shape for it.
    */
   private upsertFurniture(piece: FurnitureEntity): void {
-    const shape = `${piece.item}:${piece.size.map((v) => Math.round(v * 10) / 10).join("x")}`;
+    const item = furnitureItem(piece.item);
+    if (item.model && this.models.status(item.model.asset) === "ready") {
+      this.upsertModelPiece(piece, item);
+      return;
+    }
+    // A piece of a model still loading, or whose model is missing, shows as a box of its size.
+    const shown = item.model || item.id === "model:missing" ? "placeholder" : piece.item;
+    const shape = `${shown}:${piece.size.map((v) => Math.round(v * 10) / 10).join("x")}`;
     const light = fittingLight(piece);
     const look = JSON.stringify([piece.finishes ?? {}, light && [light.on, light.lumens, light.kelvin]]);
     const previous = this.furnitureKeys.get(piece.id);
     let group = this.viewport.get(piece.id) as Group | undefined;
     if (!group || previous?.shape !== shape || previous.look !== look) {
-      const shared = this.furnitureShape(shape, piece);
+      const shared = this.furnitureShape(shape, piece, shown === "placeholder" ? UNKNOWN_ITEM : item);
       shared.users++;
       const next = new Group();
       for (const part of shared.pieces) {
@@ -646,6 +670,50 @@ export class SceneSync {
         next.add(mesh);
       }
       if (light) next.add(this.lamp(light));
+      this.viewport.add(piece.id, next);
+      if (previous) this.releaseFurnitureShape(previous.shape);
+      this.furnitureKeys.set(piece.id, { shape, look });
+      group = next;
+    }
+    group.position.set(piece.position[0], piece.position[1], this.elevationOf(piece.level) + piece.elevation);
+    group.rotation.set(0, 0, piece.rotation);
+    this.objectLevels.set(piece.id, piece.level);
+    group.visible = this.visible(piece.level);
+    this.viewport.contentChanged();
+  }
+
+  /**
+   * Shows a piece of an imported model: the model's parts, shared with every piece of it, in a group fitted
+   * to the piece's size. A material given a library finish shows that, on UVs in metres; the rest show the
+   * model's own. Each mesh knows its slot, for the paint tool, and its outline, for selection.
+   */
+  private upsertModelPiece(piece: FurnitureEntity, item: FurnitureItem): void {
+    const model = item.model!;
+    const loaded = this.models.model(model.asset)!;
+    const shape = `model:${model.id}|${model.asset}|${model.unit}|${model.up}|${JSON.stringify(model.bounds)}|${piece.size.join("x")}`;
+    const look = JSON.stringify(piece.finishes ?? {});
+    const previous = this.furnitureKeys.get(piece.id);
+    let group = this.viewport.get(piece.id) as Group | undefined;
+    if (!group || previous?.shape !== shape || previous.look !== look) {
+      const next = new Group();
+      const fit = new Group();
+      fit.matrixAutoUpdate = false;
+      fit.matrix.fromArray(modelFitMatrix(model, piece.size));
+      loaded.flat.parts.forEach((part, index) => {
+        const slot = modelSlot(part.slot);
+        const own = shownFinish(piece, slot);
+        const geometry = own ? (this.models.metricPart(model, index) ?? part.geometry) : part.geometry;
+        const material = own ? this.finish(own) : loaded.flat.materials[part.slot]!.material;
+        const mesh = new Mesh(geometry, material);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData.part = slot;
+        mesh.userData.outline = loaded.outlines[index];
+        const edges = loaded.edges[index];
+        if (edges) mesh.add(this.helperLines(edges, this.edgeMaterial));
+        fit.add(mesh);
+      });
+      next.add(fit);
       this.viewport.add(piece.id, next);
       if (previous) this.releaseFurnitureShape(previous.shape);
       this.furnitureKeys.set(piece.id, { shape, look });
@@ -1376,6 +1444,7 @@ export class SceneSync {
   }
 
   dispose(): void {
+    this.stopModels();
     for (const id of [...this.materials.keys()]) this.removeBlock(id);
     for (const id of [...this.furnitureKeys.keys()]) this.removeFurniture(id);
     for (const id of [

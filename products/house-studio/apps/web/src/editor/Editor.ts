@@ -17,7 +17,9 @@ import {
   type SaveState,
   type Transaction,
 } from "@keystone/doc-model";
+import { onlyComments } from "@keystone/file-io";
 import {
+  modelPositions,
   Viewport,
   type ModelPoint,
   type PickHit,
@@ -59,7 +61,21 @@ import {
   type FurniturePlacement,
   type WallFace,
 } from "../domain/furniture";
-import { furnitureItem } from "../domain/furnitureCatalog";
+import { furnitureItem, itemSlots, setImportedModels, slotSpec } from "../domain/furnitureCatalog";
+import {
+  documentAssets,
+  isModelSlot,
+  modelIdOf,
+  modelItemId,
+  modelOrigin,
+  modelPlacement,
+  modelSize,
+  modelSlot,
+  modelUnitName,
+  measureModel,
+  placeAtOrigin,
+  rescaledMeasure,
+} from "../domain/models";
 import {
   EXPOSURE_LIMITS,
   LAMP_LIMITS,
@@ -67,6 +83,7 @@ import {
   lightingOf,
   siteAt,
   siteOf,
+  panoramaSunState,
   sunState,
   validDate,
   validSite,
@@ -142,6 +159,7 @@ import {
   createRoof,
   createStair,
   createUnderlay,
+  createModel,
   createWallType,
   DRAWING_OPACITY,
   GROUND_LEVEL_ID,
@@ -159,6 +177,7 @@ import {
   isSelectable,
   isStair,
   isUnderlay,
+  isModel,
   isWall,
   isWallType,
   MAX_STAIR_RISERS,
@@ -183,6 +202,10 @@ import {
   type DimensionEntity,
   type ElementEntity,
   type FurnitureEntity,
+  type ModelEntity,
+  type ModelUp,
+  type ModelUse,
+  type SkyPicture,
   type FurnitureLight,
   type HouseEntity,
   type LayerRole,
@@ -216,7 +239,6 @@ import {
   startScale,
   straighteningTurn,
   turnedAbout,
-  underlayAssets,
   underlayContains,
   underlayCorners,
   underlayToPlan,
@@ -245,8 +267,10 @@ import { Signal } from "../lib/signal";
 import { chooseFiles, openFile, saveFile } from "../project/files";
 import { decodeProject, encodeProject, projectFileName } from "../project/hsproj";
 import { readDrawing, type DrawingImport } from "../project/importDrawing";
+import { MODEL_SLOW_TRIANGLES, readModel, type ModelImport } from "../project/importModel";
+import { readSky, type SkyImport } from "../project/importSky";
 import { ImportError, readPicture, type PagePick, type Picture } from "../project/importPicture";
-import { sniff, SNIFF_BYTES } from "../project/sniff";
+import { isModelKind, sniff, SNIFF_BYTES } from "../project/sniff";
 import { drawStep, formatLength, type UnitSystem } from "../units";
 import { hitsDimension, layoutDimension } from "./dimensionLayout";
 import { dimensionTargets, type DimensionTargets } from "./dimensionSnap";
@@ -260,6 +284,8 @@ import { traceAt } from "./trace";
 import { UnderlayDrawings } from "./underlayDrawings";
 import { UnderlayImages } from "./underlayImages";
 import { UnderlayScene } from "./underlayScene";
+import { ModelLibrary } from "./modelLibrary";
+import { SkyPanoramas, type LoadedSky } from "./skyPanoramas";
 import {
   BlockTool,
   DimensionTool,
@@ -299,9 +325,16 @@ const ASSET_GRACE_MS = 3_600_000;
 const TRACE_MIN_THICKNESS = 50;
 /** …and at most this thick: two lines further apart aren't one hollow wall, mm. */
 const TRACE_MAX_THICKNESS = 700;
-/** What the Import button offers: pictures a browser can show, PDFs and DXF drawings. */
-const IMPORT_ACCEPT =
-  "image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,application/pdf,.pdf,.dxf,image/vnd.dxf,application/dxf";
+/**
+ * What the Import button offers: pictures a browser can show, PDFs, DXF drawings, 3D models with the files
+ * they refer to, and HDRI skies.
+ */
+const IMPORT_ACCEPT = [
+  "image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,application/pdf,.pdf",
+  ".dxf,image/vnd.dxf,application/dxf",
+  ".glb,.gltf,.bin,model/gltf-binary,model/gltf+json,.obj,.mtl,.fbx,.stl,model/stl",
+  ".hdr,.exr,image/vnd.radiance,image/x-exr",
+].join(",");
 /** Pointer travel (px) below which a press counts as a click, not a drag. */
 const CLICK_SLOP = 4;
 /** How close (px) the pointer must be to a wall end handle to grab it. */
@@ -492,6 +525,10 @@ export class Editor {
   readonly images: UnderlayImages;
   /** Underlay CAD drawings, loaded from the asset store and parsed (ADR 0011). */
   readonly drawings: UnderlayDrawings;
+  /** Imported models' meshes, loaded from the asset store (ADR 0012). */
+  readonly modelLibrary: ModelLibrary;
+  /** HDRI skies, loaded from the asset store and analysed (ADR 0012). */
+  readonly skies: SkyPanoramas;
   /** A PDF waiting for one of its pages to be picked, for the page dialog. */
   readonly pagePick = new Signal<PagePick | null>(null);
   /** Files are being read for import. */
@@ -561,18 +598,24 @@ export class Editor {
     this.sceneView = new SceneView(viewport);
     this.planView = new PlanView(planHost);
     this.view = this.viewMode === "plan" ? this.planView : this.sceneView;
-    this.sync = new SceneSync(viewport, {
-      walls: () => this.walls(),
-      wallType: (id) => this.wallType(id),
-      material: (id) => this.material(id),
-      openings: () => this.openings(),
-      levels: () => this.levels(),
-      rooms: () => this.rooms(),
-      roofs: () => this.roofs(),
-      stairs: () => this.stairs(),
-      blocks: () => this.blocks(),
-      furniture: () => this.furniture(),
-    });
+    this.modelLibrary = new ModelLibrary(assets);
+    this.skies = new SkyPanoramas(assets);
+    this.sync = new SceneSync(
+      viewport,
+      {
+        walls: () => this.walls(),
+        wallType: (id) => this.wallType(id),
+        material: (id) => this.material(id),
+        openings: () => this.openings(),
+        levels: () => this.levels(),
+        rooms: () => this.rooms(),
+        roofs: () => this.roofs(),
+        stairs: () => this.stairs(),
+        blocks: () => this.blocks(),
+        furniture: () => this.furniture(),
+      },
+      this.modelLibrary,
+    );
     this.tools = {
       select: new SelectTool(this),
       wall: new WallTool(this),
@@ -606,6 +649,9 @@ export class Editor {
     // A picture that finishes loading shows in 3D (the plan subscribes itself).
     this.disposers.push(this.images.version.subscribe(() => this.underlayScene.sync()));
     this.disposers.push(this.drawings.version.subscribe(() => this.underlayScene.sync()));
+    // An HDRI sky that finishes loading lights the view; a model that does shows in the inspector.
+    this.disposers.push(this.skies.version.subscribe(() => (this.applyLighting(), this.refresh())));
+    this.disposers.push(this.modelLibrary.version.subscribe(() => this.refresh()));
     this.state = new Signal(this.buildState());
     this.disposers.push(this.store.subscribe((event) => this.onDocChange(event)));
     // Wall types first: rooms and dimensions follow the walls' final thicknesses.
@@ -1877,10 +1923,13 @@ export class Editor {
     if (isRoof(entity)) return single("covering", `${entity.name} covering`);
     if (isStair(entity)) return single("treads", `${entity.name} treads`);
     if (isFurniture(entity)) {
-      const slots = furnitureItem(entity.item).slots;
-      const slot: FinishSlot = hit.part === "trim" && slots.trim ? "trim" : "main";
-      const spec = slot === "trim" ? slots.trim! : slots.main;
-      return single(slot, `${entity.name}, ${spec.label.toLowerCase()}`);
+      const item = furnitureItem(entity.item);
+      let slot: FinishSlot;
+      // A piece of an imported model paints the material clicked (ADR 0012).
+      if (item.model) slot = hit.part && isModelSlot(hit.part) ? hit.part : modelSlot(0);
+      else slot = hit.part === "trim" && item.slots.trim ? "trim" : "main";
+      const label = slotSpec(item, slot)?.label ?? "body";
+      return single(slot, `${entity.name}, ${item.model ? label : label.toLowerCase()}`);
     }
     if (!isWall(entity)) return null;
     const frame = wallFrame(entity);
@@ -2047,7 +2096,10 @@ export class Editor {
     const pieces = ids.map((id) => this.store.get(id)).filter(isFurniture);
     if (!pieces.length) return false;
     if (patch.size && !patch.size.every((v) => v >= MIN_FURNITURE_SIZE)) return false;
-    if (patch.elevation !== undefined && !(patch.elevation >= 0)) return false;
+    // Reference models keep their file's height, which may be below the floor (ADR 0012).
+    const below = (f: FurnitureEntity) => furnitureItem(f.item).model?.use === "reference";
+    if (patch.elevation !== undefined && !Number.isFinite(patch.elevation)) return false;
+    if (patch.elevation !== undefined && patch.elevation < 0 && !pieces.every(below)) return false;
     if (patch.name !== undefined && !patch.name.trim()) return false;
     this.transact(
       label,
@@ -2057,15 +2109,24 @@ export class Editor {
     return true;
   }
 
-  /** Changes width, depth or height of pieces, each keeping its other sizes. */
-  resizeFurniture(ids: readonly string[], axis: 0 | 1 | 2, value: number): boolean {
+  /**
+   * Changes width, depth or height of pieces, each keeping its other sizes, or with `proportional` scaling
+   * them all by the same factor (pieces of imported models, ADR 0012).
+   */
+  resizeFurniture(ids: readonly string[], axis: 0 | 1 | 2, value: number, proportional = false): boolean {
     if (!(value >= MIN_FURNITURE_SIZE)) return false;
     const pieces = ids.map((id) => this.store.get(id)).filter(isFurniture);
     if (!pieces.length) return false;
+    if (
+      proportional &&
+      !pieces.every((f) => f.size.every((v) => (v * value) / f.size[axis] >= MIN_FURNITURE_SIZE))
+    )
+      return false;
     const name = ["width", "depth", "height"][axis];
-    this.transact(`Change furniture ${name}`, (tx) =>
+    this.transact(proportional ? "Resize furniture" : `Change furniture ${name}`, (tx) =>
       pieces.forEach((f) => {
-        const size = [...f.size] as [number, number, number];
+        const k = value / f.size[axis];
+        const size = (proportional ? f.size.map((v) => v * k) : [...f.size]) as [number, number, number];
         size[axis] = value;
         // A ceiling fitting made taller or shorter stays hung from the same ceiling.
         const hung = axis === 2 && furnitureItem(f.item).mount === "ceiling";
@@ -2100,8 +2161,10 @@ export class Editor {
       pieces.forEach((f) => {
         const name = nextName(catalog.name, names);
         names.push(name);
-        const finishes = { ...(f.finishes ?? {}) };
-        if (!catalog.slots.trim) delete finishes.trim;
+        const keep = new Set<string>(itemSlots(catalog));
+        const finishes = Object.fromEntries(
+          Object.entries(f.finishes ?? {}).filter(([slot]) => keep.has(slot)),
+        ) as FurnitureEntity["finishes"];
         tx.update(f.id, {
           item,
           name,
@@ -2345,9 +2408,11 @@ export class Editor {
   }
 
   /**
-   * Imports dropped, pasted or picked files (ADR 0010): pictures and PDF pages become underlays on the
-   * active level, at `at` or the middle of the view, and the last one starts Set scale. A project file
-   * opens instead. Problems are reported as notices.
+   * Imports dropped, pasted or picked files: pictures and PDF pages become underlays on the active level, at
+   * `at` or the middle of the view, and the last one starts Set scale (ADR 0010); DXF drawings become
+   * drawing underlays (ADR 0011); 3D models become models with a first piece, taking the pictures, MTL and
+   * other files picked with them as their textures and buffers; and an HDRI becomes the sky (ADR 0012). A
+   * project file opens instead. Problems are reported as notices.
    */
   async importFiles(files: readonly File[], at?: Vec2): Promise<void> {
     if (!files.length || this.importing.get()) return;
@@ -2355,33 +2420,69 @@ export class Editor {
     this.importing.set(true);
     let last: UnderlayEntity | null = null;
     let drew: UnderlayEntity | null = null;
+    let modelled: { piece: FurnitureEntity; read: ModelImport } | null = null;
+    let sky: SkyImport | null = null;
+    const report = (error: unknown, name: string) => {
+      if (!(error instanceof ImportError)) console.error("Import failed", error);
+      this.showNotice(error instanceof ImportError ? error.message : `Couldn't import ${name}.`, "error");
+    };
     try {
-      for (const file of files) {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const kind = sniff(bytes.subarray(0, SNIFF_BYTES));
-        if (kind === "hsproj" && /\.hsproj$/i.test(file.name)) {
-          if (this.confirmReplace()) await this.openProject({ name: file.name, bytes, handle: null });
+      const read = await Promise.all(
+        files.map(async (file) => {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let kind = sniff(bytes.subarray(0, SNIFF_BYTES), bytes.length);
+          // An OBJ that starts with a long comment can only be told by its name.
+          if (kind === "unknown" && /\.obj$/i.test(file.name) && onlyComments(bytes.subarray(0, SNIFF_BYTES)))
+            kind = "obj";
+          return { name: file.name, bytes, kind };
+        }),
+      );
+      // A model brings the files it refers to (textures, an MTL, a .bin): they're its parts, not imports.
+      const hasModel = read.some((r) => isModelKind(r.kind));
+      const resources = hasModel
+        ? read.filter((r) => !isModelKind(r.kind) && !["hsproj", "dxf", "pdf", "hdr", "exr"].includes(r.kind))
+        : [];
+      for (const file of read) {
+        const { name, bytes, kind } = file;
+        if (resources.includes(file)) continue;
+        if (kind === "hsproj" && /\.hsproj$/i.test(name)) {
+          if (this.confirmReplace()) await this.openProject({ name, bytes, handle: null });
           return;
         }
         if (kind === "dxf") {
           try {
-            this.showNotice(`Reading ${file.name}…`);
-            const drawing = await this.addDrawingUnderlay(readDrawing({ name: file.name, bytes }), at);
-            drew = drawing;
+            this.showNotice(`Reading ${name}…`);
+            drew = await this.addDrawingUnderlay(readDrawing({ name, bytes }), at);
             last = null;
           } catch (error) {
-            if (!(error instanceof ImportError)) console.error("Import failed", error);
-            this.showNotice(
-              error instanceof ImportError ? error.message : `Couldn't import ${file.name}.`,
-              "error",
-            );
+            report(error, name);
+          }
+          continue;
+        }
+        if (isModelKind(kind)) {
+          try {
+            this.showNotice(`Reading ${name}…`);
+            const model = await readModel(kind, { name, bytes }, [file, ...resources]);
+            modelled = { piece: await this.addModel(model, at), read: model };
+          } catch (error) {
+            report(error, name);
+          }
+          continue;
+        }
+        if (kind === "hdr" || kind === "exr") {
+          try {
+            this.showNotice(`Reading ${name}…`);
+            sky = await readSky(kind, { name, bytes });
+            await this.setSkyPicture(sky);
+          } catch (error) {
+            report(error, name);
           }
           continue;
         }
         try {
-          if (/\.pdf$/i.test(file.name)) this.showNotice(`Reading ${file.name}…`);
+          if (/\.pdf$/i.test(name)) this.showNotice(`Reading ${name}…`);
           const picture = await readPicture(
-            { name: file.name, bytes },
+            { name, bytes },
             (request) =>
               new Promise<number | null>((resolve) =>
                 this.pagePick.set({
@@ -2398,11 +2499,7 @@ export class Editor {
             drew = null;
           }
         } catch (error) {
-          if (!(error instanceof ImportError)) console.error("Import failed", error);
-          this.showNotice(
-            error instanceof ImportError ? error.message : `Couldn't import ${file.name}.`,
-            "error",
-          );
+          report(error, name);
         }
       }
     } finally {
@@ -2412,6 +2509,31 @@ export class Editor {
       this.startUnderlayStep(last.id, "scale");
       this.showNotice(`Imported ${last.name}. Click the two ends of a length you know to set its scale.`);
     } else if (drew) this.showNotice(this.drawingNotice(drew));
+    else if (modelled)
+      this.showNotice(this.modelNotice(modelled.read), modelled.read.missing.length ? "error" : "info");
+    else if (sky)
+      this.showNotice(
+        `${sky.name} is the sky now. Its sun lights the house; turn it in the Sun and sky panel.`,
+      );
+  }
+
+  /** What to say about a model just imported: its size and units, and anything missing or slow. */
+  private modelNotice(read: ModelImport): string {
+    const size = [0, 1, 2]
+      .map((i) => formatLength(read.measure.bounds.max[i]! - read.measure.bounds.min[i]!, this.units))
+      .join(" × ");
+    const units = read.unitGuessed
+      ? `in ${modelUnitName(read.unit).toLowerCase()} (a guess: check its size)`
+      : `in ${modelUnitName(read.unit).toLowerCase()}`;
+    const parts = [`Imported ${read.name}: ${size}, ${units}.`];
+    if (read.use === "reference") parts.push("It's big, so it stays where its file puts it, as reference.");
+    if (read.missing.length)
+      parts.push(
+        `Missing ${read.missing.slice(0, 3).join(", ")}${read.missing.length > 3 ? "…" : ""}: drop them with the model.`,
+      );
+    if (read.triangles > MODEL_SLOW_TRIANGLES)
+      parts.push(`${Math.round(read.triangles / 1000)}k triangles may make the view slow.`);
+    return parts.join(" ");
   }
 
   /** What to say about a drawing just imported: its layers, its units and what will make walls. */
@@ -2431,22 +2553,22 @@ export class Editor {
     return `Imported ${u.name}: ${layers} layer${layers === 1 ? "" : "s"}, ${units}. ${next}`;
   }
 
-  /** Asks for pictures or PDFs and imports them as underlays (the Import button). */
+  /** Asks for files and imports them: pictures, PDFs, DXF drawings, 3D models and HDRIs (the Import button). */
   async importFromFile(): Promise<void> {
     this.finishToolWork();
     await this.importFiles(await chooseFiles(IMPORT_ACCEPT));
   }
 
+  /** Asks for an HDRI panorama and makes it the sky (the Sun and sky panel). */
+  async importSkyFromFile(): Promise<void> {
+    this.finishToolWork();
+    await this.importFiles(await chooseFiles(".hdr,.exr,image/vnd.radiance,image/x-exr", false));
+  }
+
   /** Puts a picture in the asset store and an underlay showing it on the active level, as one undo step. */
   async addUnderlay(picture: Picture, at?: Vec2): Promise<UnderlayEntity> {
     const asset = await this.assets.put(picture.bytes);
-    if (this.assets.name === "memory" && !this.warnedAssetMemory) {
-      this.warnedAssetMemory = true;
-      this.showNotice(
-        "This browser can't keep imported pictures after a reload. Save the project to a file to keep them.",
-        "error",
-      );
-    }
+    this.warnAssetMemory();
     const underlay = createUnderlay({
       name: picture.name,
       level: this.level.id,
@@ -2496,6 +2618,180 @@ export class Editor {
     this.select([underlay.id]);
     this.frameUnderlay(underlay.id);
     return underlay;
+  }
+
+  /** Says once if imported files won't survive a reload because the browser has no lasting storage. */
+  private warnAssetMemory(): void {
+    if (this.assets.name !== "memory" || this.warnedAssetMemory) return;
+    this.warnedAssetMemory = true;
+    this.showNotice(
+      "This browser can't keep imported files after a reload. Save the project to a file to keep them.",
+      "error",
+    );
+  }
+
+  // ── Imported models (ADR 0012) ────────────────────────────────
+
+  /** The models imported into the project, whose pieces are furniture. */
+  models(): ModelEntity[] {
+    return this.store.ofKind("Model");
+  }
+
+  /** The model a piece of furniture shows, or null for a catalog item. */
+  modelOf(piece: FurnitureEntity): ModelEntity | null {
+    const id = modelIdOf(piece.item);
+    const model = id ? this.store.get(id) : undefined;
+    return isModel(model) ? model : null;
+  }
+
+  /**
+   * Keeps a converted model as an asset and adds its `Model` and a first piece on the active level, as one
+   * undo step: furniture at `at` or the middle of the view, reference geometry where its file puts it. A
+   * file imported before gives another piece of the same model, keeping its units and up axis.
+   */
+  async addModel(read: ModelImport, at?: Vec2): Promise<FurnitureEntity> {
+    const asset = await this.assets.put(read.glb);
+    this.warnAssetMemory();
+    this.modelLibrary.prime(asset, read.flat);
+    const earlier = this.models().find((m) => m.asset === asset);
+    const model =
+      earlier ??
+      createModel({
+        name: read.name,
+        asset,
+        format: read.format,
+        unit: read.unit,
+        up: read.up,
+        bounds: read.measure.bounds,
+        outline: read.measure.outline,
+        materials: read.materials,
+        triangles: read.triangles,
+        use: read.use,
+      });
+    const item = modelItemId(model.id);
+    const piece = createFurniture({
+      item,
+      name: nextName(
+        model.name,
+        this.furniture().map((f) => f.name),
+      ),
+      level: this.level.id,
+      ...modelPlacement(model, at ?? this.viewCentre()),
+      rotation: 0,
+      size: modelSize(model),
+    });
+    this.finishToolWork();
+    this.transact(`Import ${read.name}`, (tx) => {
+      if (!earlier) tx.put(model);
+      tx.put(piece);
+    });
+    this.select([piece.id]);
+    if (!at || model.use === "reference") this.frame();
+    return piece;
+  }
+
+  /**
+   * Changes the unit a model's file is in (mm per file unit), as one undo step: the model and every piece of
+   * it scale by the change, furniture about its footprint's middle and reference geometry about its file's
+   * origin, so a site stays where it was put.
+   */
+  setModelUnit(id: string, unit: number): boolean {
+    const model = this.store.get(id);
+    if (!isModel(model) || !(Number.isFinite(unit) && unit >= 0.001 && unit <= 1e6)) return false;
+    if (unit === model.unit) return true;
+    const k = unit / model.unit;
+    const measure = rescaledMeasure(model, unit);
+    const next = { ...model, unit, ...measure };
+    const pieces = this.piecesOf(model.id);
+    if (!pieces.every((f) => f.size.every((v) => v * k >= MIN_FURNITURE_SIZE))) return false;
+    this.transact(`Set ${model.name} in ${modelUnitName(unit).toLowerCase()}`, (tx) => {
+      tx.update(model.id, { unit, bounds: measure.bounds, outline: measure.outline });
+      for (const f of pieces) {
+        const size = f.size.map((v) => v * k) as unknown as Vec3;
+        tx.update(
+          f.id,
+          model.use === "reference" ? { size, ...this.keepOrigin(model, next, f, size) } : { size },
+        );
+      }
+    });
+    return true;
+  }
+
+  /**
+   * Changes which of a model's file axes points up, as one undo step: the model is measured again, and each
+   * piece takes the new shape at the same overall scale (reference geometry keeping its file's origin).
+   * False until the model has loaded.
+   */
+  setModelUp(id: string, up: ModelUp): boolean {
+    const model = this.store.get(id);
+    if (!isModel(model)) return false;
+    if (up === model.up) return true;
+    const loaded = this.modelLibrary.model(model.asset);
+    if (!loaded) {
+      this.showNotice(`${model.name} hasn't loaded yet.`, "error");
+      return false;
+    }
+    const measure = measureModel(modelPositions(loaded.flat), up, model.unit);
+    if (!measure) return false;
+    const next = { ...model, up, ...measure };
+    const own = modelSize(model);
+    const shape = modelSize(next);
+    this.transact(`Turn ${model.name} ${up} up`, (tx) => {
+      tx.update(model.id, { up, bounds: measure.bounds, outline: measure.outline });
+      for (const f of this.piecesOf(model.id)) {
+        // The piece's overall stretch: the cube root of its three, so a piece made bigger stays bigger.
+        const k = Math.cbrt((f.size[0] / own[0]) * (f.size[1] / own[1]) * (f.size[2] / own[2]));
+        const size = shape.map((v) => Math.max(MIN_FURNITURE_SIZE, v * k)) as unknown as Vec3;
+        tx.update(
+          f.id,
+          model.use === "reference" ? { size, ...this.keepOrigin(model, next, f, size) } : { size },
+        );
+      }
+    });
+    return true;
+  }
+
+  /**
+   * Makes a model furniture (stands on floors, against walls) or reference geometry (stays where it's put,
+   * may go below the floor, never snaps to walls), as one undo step. Furniture below the floor comes up.
+   */
+  setModelUse(id: string, use: ModelUse): boolean {
+    const model = this.store.get(id);
+    if (!isModel(model)) return false;
+    if (use === model.use) return true;
+    this.transact(
+      use === "reference" ? `Make ${model.name} reference` : `Make ${model.name} furniture`,
+      (tx) => {
+        tx.update(model.id, { use });
+        if (use === "furniture")
+          for (const f of this.piecesOf(model.id)) if (f.elevation < 0) tx.update(f.id, { elevation: 0 });
+      },
+    );
+    return true;
+  }
+
+  /** Takes a model no piece uses out of the project, as one undo step (its file stays, for undo). */
+  removeModel(id: string): boolean {
+    const model = this.store.get(id);
+    if (!isModel(model) || this.piecesOf(id).length) return false;
+    this.transact(`Remove ${model.name}`, (tx) => tx.delete(id));
+    return true;
+  }
+
+  /** The pieces of a model, on every level. */
+  piecesOf(modelId: string): FurnitureEntity[] {
+    const item = modelItemId(modelId);
+    return this.furniture().filter((f) => f.item === item);
+  }
+
+  /** Where a reference piece goes at a new size so its model's file origin stays put. */
+  private keepOrigin(
+    was: ModelEntity,
+    now: Pick<ModelEntity, "bounds">,
+    piece: FurnitureEntity,
+    size: Vec3,
+  ): { position: Vec2; elevation: number } {
+    return placeAtOrigin(now, modelOrigin(was, piece), size, piece.rotation);
   }
 
   /** Where the middle of the view the pointer was last in meets the active level's floor. */
@@ -2953,9 +3249,64 @@ export class Editor {
     return lightingOf(this.project);
   }
 
-  /** Where the sun is for the site and moment, and when it rises and sets that day. */
+  /**
+   * Where the sun is for the site and moment, and when it rises and sets that day; with an HDRI sky that has
+   * a sun, where the picture's sun is (ADR 0012).
+   */
   sunState(): SunState {
-    return sunState(this.site, this.lighting);
+    const base = sunState(this.site, this.lighting);
+    const shown = this.shownSky();
+    const sun = shown?.sky?.light.sun;
+    return sun ? panoramaSunState(base, sun, shown.picture.turn, this.site.north) : base;
+  }
+
+  /** The HDRI sky the document shows, whether it has loaded and, once it has, its textures and light. */
+  shownSky(): {
+    picture: SkyPicture;
+    status: ReturnType<SkyPanoramas["status"]>;
+    sky: LoadedSky | null;
+  } | null {
+    const picture = this.lighting.hdri;
+    if (!picture) return null;
+    return { picture, status: this.skies.status(picture.asset), sky: this.skies.sky(picture.asset) };
+  }
+
+  /** Keeps an HDRI panorama as an asset and shows it as the sky, as one undo step; sun lighting comes on. */
+  async setSkyPicture(sky: SkyImport): Promise<void> {
+    const asset = await this.assets.put(sky.bytes);
+    this.warnAssetMemory();
+    const hdri: SkyPicture = { asset, name: sky.name, turn: 0 };
+    this.finishToolWork();
+    this.transact(`Set the sky to ${sky.name}`, (tx) =>
+      tx.update(PROJECT_ID, { lighting: { ...(this.project.lighting ?? {}), hdri } }),
+    );
+    this.toggleSunlight(true);
+  }
+
+  /** Turns the HDRI sky about the vertical, radians anticlockwise seen from above; its sun turns with it. */
+  turnSky(turn: number, mergeKey?: string): boolean {
+    const hdri = this.lighting.hdri;
+    if (!hdri || !Number.isFinite(turn)) return false;
+    const tau = 2 * Math.PI;
+    const lighting = {
+      ...(this.project.lighting ?? {}),
+      hdri: { ...hdri, turn: ((turn % tau) + tau) % tau },
+    };
+    this.transact(
+      "Turn the sky",
+      (tx) => tx.update(PROJECT_ID, { lighting }),
+      mergeKey ? { mergeKey } : undefined,
+    );
+    return true;
+  }
+
+  /** Goes back to the modelled sky, as one undo step (the picture stays in the asset store, for undo). */
+  removeSky(): boolean {
+    const current = this.project.lighting;
+    if (!current?.hdri) return false;
+    const { hdri, ...lighting } = current;
+    this.transact(`Remove the sky picture ${hdri.name}`, (tx) => tx.update(PROJECT_ID, { lighting }));
+    return true;
   }
 
   /** Switches the 3D view between the studio light and the site's sun, sky and lamps; kept per browser. */
@@ -3016,12 +3367,25 @@ export class Editor {
     }
     const lighting = this.lighting;
     const sun = this.sunState();
+    const shown = this.shownSky();
+    const loaded = shown?.sky;
     const settings: SunLighting = {
       direction: sun.direction,
       altitude: sun.altitude,
-      sky: lighting.sky,
+      // A photographed sky decides the weather: clear with a sun in it, overcast without (ADR 0012).
+      sky: loaded ? (loaded.light.sun ? "clear" : "overcast") : lighting.sky,
       exposure: lighting.exposure,
       interior: lampsOn(lighting.interior, sun.altitude),
+      ...(loaded && shown
+        ? {
+            panorama: {
+              background: loaded.background,
+              environment: loaded.environment,
+              turn: shown.picture.turn,
+              irradiance: loaded.light.irradiance,
+            },
+          }
+        : {}),
     };
     this.viewport.setLighting(settings);
   }
@@ -3233,7 +3597,8 @@ export class Editor {
   newProject(): void {
     this.transact("New project", (tx) => {
       for (const e of this.store.all())
-        if (isElement(e) || isRoom(e) || isLevel(e) || isDimension(e) || isUnderlay(e)) tx.delete(e.id);
+        if (isElement(e) || isRoom(e) || isLevel(e) || isDimension(e) || isUnderlay(e) || isModel(e))
+          tx.delete(e.id);
       tx.put(createProject({ unitSystem: this.units }));
       tx.put(createLevel({ id: GROUND_LEVEL_ID }));
     });
@@ -3254,14 +3619,14 @@ export class Editor {
     try {
       const assets = new Map<string, Uint8Array>();
       let missing = 0;
-      for (const id of underlayAssets(this.store.all())) {
+      for (const id of documentAssets(this.store.all())) {
         const bytes = await this.assets.get(id);
         if (bytes) assets.set(id, bytes);
         else missing++;
       }
       if (missing)
         this.showNotice(
-          `${plural(missing, "underlay picture")} couldn't be found, so the file won't have them.`,
+          `${plural(missing, "imported file")} couldn't be found, so the file won't have them.`,
           "error",
         );
       const bytes = encodeProject(serialize(this.store, HOUSE_SCHEMA), name, assets);
@@ -3351,7 +3716,7 @@ export class Editor {
     this.applyLighting();
     this.setCursor(this.tool.cursor, true);
     // Pictures nothing uses any more (undo history doesn't outlive a session) are cleared away.
-    void collectAssets(this.assets, underlayAssets(this.store.all()), ASSET_GRACE_MS).catch(
+    void collectAssets(this.assets, documentAssets(this.store.all()), ASSET_GRACE_MS).catch(
       (error: unknown) => console.error("Couldn't clear unused assets", error),
     );
     this.autosave = startAutosave(this.store, {
@@ -3370,6 +3735,9 @@ export class Editor {
   }
 
   private onDocChange(event: ChangeEvent<HouseEntity>): void {
+    // Imported models are furniture items for every lookup from here on (ADR 0012).
+    if (event.changes.some((c) => isModel(c.before) || isModel(c.after)))
+      setImportedModels(this.store.ofKind("Model"));
     this.sync.apply(event.changes);
     if (event.changes.some((c) => isUnderlay(c.before) || isUnderlay(c.after) || isLevel(c.after)))
       this.underlayScene.sync();

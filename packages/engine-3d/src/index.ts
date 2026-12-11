@@ -12,7 +12,20 @@ export {
   type Daylight,
   type SkyKind,
 } from "./light";
-export type { SunLighting } from "./lightRig";
+export type { SkyPanorama, SunLighting } from "./lightRig";
+export {
+  convertModel,
+  ModelError,
+  modelPositions,
+  readGlb,
+  type ConvertedModel,
+  type ConvertOptions,
+  type FlatModel,
+  type ModelErrorReason,
+  type ModelFile,
+  type ModelPart,
+  type ModelSource,
+} from "./models";
 export { MIN_EYE_HEIGHT, walkDelta, walkSpeed, type WorldVec } from "./navigation";
 export {
   isTimeZone,

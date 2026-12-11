@@ -1535,6 +1535,41 @@ div.inspector__warning {
   background: var(--accent-soft);
 }
 
+.furniture-catalog__item {
+  position: relative;
+}
+
+.furniture-card__remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.furniture-card__remove:hover,
+.furniture-card__remove:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.inspector__check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+  font-size: var(--text-sm, 12px);
+  color: var(--text-muted);
+}
+
 .furniture-card__name {
   font-size: var(--text-xs);
   line-height: 1.25;
@@ -1845,4 +1880,37 @@ div.inspector__warning {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
+}
+
+/* The HDRI sky (ADR 0012): its name with a remove button, and its turn. */
+.sky-picture {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sky-picture__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-turn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sky-turn input {
+  flex: 1;
+  min-width: 80px;
+}
+
+.sky-turn output {
+  min-width: 3.5ch;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }

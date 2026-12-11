@@ -47,9 +47,9 @@ Anyone with a house in mind, or a plan on paper, can produce a precise, beautifu
 - Levels (storeys), floor slabs, ceilings; rooms auto-detected with name and area
 - Synced 2D plan view and 3D view; dimensions
 - Roofs generated from footprint (gable, hip, shed, flat); stairs (straight, L, U)
-- Furniture/fixture library (a parametric starter catalog; glTF models imported as assets), drag and drop with snapping
+- Furniture/fixture library (a parametric starter catalog; glTF, OBJ, FBX and STL models imported as assets), drag and drop with snapping
 - PBR materials for walls, floors, surfaces; sun position; interior lights
-- Import v1: image/PDF underlay with scale calibration and trace tools (done, M3 slice 1: [ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md)); DXF linework with layer mapping (done, M3 slice 2: [ADR 0011](../../../docs/decisions/0011-dxf-drawings-as-underlays.md)); glTF/OBJ/FBX/STL as assets or reference
+- Import v1: image/PDF underlay with scale calibration and trace tools (done, M3 slice 1: [ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md)); DXF linework with layer mapping (done, M3 slice 2: [ADR 0011](../../../docs/decisions/0011-dxf-drawings-as-underlays.md)); glTF/OBJ/FBX/STL as assets or reference (done, M3 slice 3, with HDRI skies: [ADR 0012](../../../docs/decisions/0012-imported-models-and-hdri-skies.md))
 - Undo/redo, autosave, local project files
 - Export: glTF, OBJ, PNG render, PDF floor plan
 - Metric and imperial units

@@ -8,11 +8,12 @@ import type {
   RoundPart,
 } from "./furnitureModel";
 import { GLOW_MATERIAL_ID } from "./materials";
-import type { Vec3 } from "./schema";
+import { modelItem, modelMaterialLabel, modelSlot, modelSlotIndex } from "./models";
+import type { ModelEntity, Vec3 } from "./schema";
 
 /** The rooms the catalog is grouped by. */
 export type FurnitureCategory =
-  "living" | "dining" | "bedroom" | "kitchen" | "bathroom" | "office" | "lighting" | "decor";
+  "living" | "dining" | "bedroom" | "kitchen" | "bathroom" | "office" | "lighting" | "decor" | "imported";
 
 export const FURNITURE_CATEGORIES: readonly { id: FurnitureCategory; name: string }[] = [
   { id: "living", name: "Living room" },
@@ -23,6 +24,7 @@ export const FURNITURE_CATEGORIES: readonly { id: FurnitureCategory; name: strin
   { id: "office", name: "Office" },
   { id: "lighting", name: "Lighting" },
   { id: "decor", name: "Decor" },
+  { id: "imported", name: "Imported" },
 ];
 
 /** What a finish slot is called on a piece, and the material it shows until one is set. */
@@ -74,6 +76,8 @@ export interface FurnitureItem {
   /** How far fittings (taps) rise above its height, mm. */
   readonly overhead?: number;
   readonly slots: { readonly main: SlotSpec; readonly trim?: SlotSpec };
+  /** For a piece of an imported model (ADR 0012): the model it shows. Its slots are the model's materials. */
+  readonly model?: ModelEntity;
   /** Its parts at a size, in its own frame (see `FurniturePart`). */
   readonly parts: (size: Vec3) => FurniturePart[];
 }
@@ -1269,12 +1273,59 @@ export const UNKNOWN_ITEM: FurnitureItem = item({
   parts: ([w, d, h]) => [box(-w / 2, -d / 2, 0, w / 2, d / 2, h, "main")],
 });
 
-/** A piece's item: its catalog entry, or the plain box for one the app doesn't know. */
-export const furnitureItem = (id: string): FurnitureItem => CATALOG.get(id) ?? UNKNOWN_ITEM;
+/** Stands in for a piece whose imported model isn't in the document: a plain box of its size. */
+const MISSING_MODEL: FurnitureItem = { ...UNKNOWN_ITEM, id: "model:missing", name: "Missing model" };
 
-/** The slots a piece has, in the order the inspector lists them. */
+/**
+ * The document's imported models as items (ADR 0012), by item id. The editor refreshes this whenever Model
+ * entities change, so every lookup treats pieces of imported models like catalog pieces.
+ */
+let imported = new Map<string, FurnitureItem>();
+
+/** Makes the document's models the imported items lookups find. */
+export function setImportedModels(models: Iterable<ModelEntity>): void {
+  const next = new Map<string, FurnitureItem>();
+  for (const model of models) {
+    const item = modelItem(model);
+    next.set(item.id, item);
+  }
+  imported = next;
+}
+
+/** The imported models' items, by name. */
+export const importedItems = (): FurnitureItem[] =>
+  [...imported.values()].sort((a, b) => a.name.localeCompare(b.name));
+
+/** A piece's item: its catalog entry or imported model, or a plain box for one the app doesn't know. */
+export const furnitureItem = (id: string): FurnitureItem =>
+  CATALOG.get(id) ?? imported.get(id) ?? (id.startsWith("model:") ? MISSING_MODEL : UNKNOWN_ITEM);
+
+/**
+ * The slots a piece has, in the order the inspector lists them: main and trim, or one per material of an
+ * imported model.
+ */
 export function itemSlots(item: FurnitureItem): FurnitureSlot[] {
+  if (item.model)
+    return Array.from({ length: Math.max(1, item.model.materials.length) }, (_, i) => modelSlot(i));
   return item.slots.trim ? ["main", "trim"] : ["main"];
+}
+
+/**
+ * What a slot is called on an item and the material it shows until one is set; an imported model's slots
+ * show the model's own material (`material` null). Null for a slot the item doesn't have.
+ */
+export function slotSpec(
+  item: FurnitureItem,
+  slot: FurnitureSlot,
+): { label: string; material: string | null } | null {
+  if (item.model) {
+    const index = modelSlotIndex(slot);
+    if (index === null || index >= Math.max(1, item.model.materials.length)) return null;
+    return { label: modelMaterialLabel(item.model, index), material: null };
+  }
+  if (slot === "main") return item.slots.main;
+  if (slot === "trim") return item.slots.trim ?? null;
+  return null;
 }
 
 /**
@@ -1283,7 +1334,7 @@ export function itemSlots(item: FurnitureItem): FurnitureSlot[] {
  */
 export function searchCatalog(query: string, category?: FurnitureCategory | null): FurnitureItem[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return FURNITURE_CATALOG.filter((i) => {
+  return [...FURNITURE_CATALOG, ...importedItems()].filter((i) => {
     if (category && i.category !== category) return false;
     const categoryName = FURNITURE_CATEGORIES.find((c) => c.id === i.category)?.name ?? "";
     const haystack = [i.name, categoryName, ...i.keywords]

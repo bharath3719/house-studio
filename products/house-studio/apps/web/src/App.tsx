@@ -108,7 +108,8 @@ export function App() {
  * 3D view (`toScreen`) or the plan (`toPlan`), so a test can point at a known spot on a wall, and
  * the ids of the materials the selected objects’ 3D meshes show (`selectedMeshMaterials`), and how the
  * 3D view is lit (`lighting`: sun or studio, exposure, the sun's strength and position in degrees, and how
- * many lamps shine), and copies of the walls, openings and underlays. It exposes no way to change the document.
+ * many lamps shine, and the HDRI sky if there is one), and copies of the walls, openings, underlays, imported
+ * models and furniture. It exposes no way to change the document.
  */
 function exposeTestHook(editor: Editor) {
   (window as unknown as { houseStudioTest?: unknown }).houseStudioTest = {
@@ -132,8 +133,44 @@ function exposeTestHook(editor: Editor) {
         altitude: degrees(sun.altitude),
         azimuth: degrees(sun.azimuth),
         lamps,
+        sky: (() => {
+          const shown = editor.shownSky();
+          if (!shown) return null;
+          const background = editor.viewport.scene.background as { isTexture?: boolean } | null;
+          return {
+            name: shown.picture.name,
+            turn: degrees(shown.picture.turn),
+            status: shown.status,
+            sun: !!shown.sky?.light.sun,
+            shown: !!background?.isTexture,
+          };
+        })(),
       };
     },
+    models: () =>
+      editor.models().map((m) => ({
+        id: m.id,
+        name: m.name,
+        format: m.format,
+        unit: m.unit,
+        up: m.up,
+        use: m.use,
+        bounds: { min: [...m.bounds.min], max: [...m.bounds.max] },
+        materials: [...m.materials],
+        triangles: m.triangles,
+        loaded: editor.modelLibrary.status(m.asset),
+      })),
+    furniture: () =>
+      editor.furniture().map(({ name, item, level, position, elevation, rotation, size, finishes }) => ({
+        name,
+        item,
+        level,
+        position: [...position],
+        elevation,
+        rotation,
+        size: [...size],
+        finishes: { ...(finishes ?? {}) },
+      })),
     walls: () =>
       editor.walls().map((w) => ({
         id: w.id,

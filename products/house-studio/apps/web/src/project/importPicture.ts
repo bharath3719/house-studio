@@ -40,7 +40,8 @@ export function refusal(kind: FileKind, fileName: string): string | null {
   if (kind === "tiff")
     return `${fileName} is a TIFF, which browsers can't open. Export it as PNG or PDF first.`;
   if (kind === "dxfBinary") return `${fileName} is a binary DXF. Save it as an ASCII DXF and import that.`;
-  return `${fileName} isn't a file House Studio can import (PNG, JPEG, WebP, GIF, BMP, AVIF, PDF or DXF).`;
+  if (kind === "mtl") return `${fileName} is an OBJ's materials. Import it together with its OBJ.`;
+  return `${fileName} isn't a file House Studio can import (pictures, PDF, DXF, GLB, glTF, OBJ, FBX, STL, HDR or EXR).`;
 }
 
 async function decodeSize(blob: Blob): Promise<ImageBitmap> {

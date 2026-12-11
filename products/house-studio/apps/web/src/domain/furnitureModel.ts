@@ -1,12 +1,12 @@
 import type { Vec2 } from "@keystone/geometry";
 import type { SurfaceMesh } from "./meshSink";
-import type { Vec3 } from "./schema";
+import type { ModelSlot, Vec3 } from "./schema";
 
 /**
  * A piece of furniture's two finish slots: its main material (upholstery, a table top, cabinet fronts)
  * and its trim (legs, a frame, a worktop, a seat). See ADR 0008.
  */
-export type FurnitureSlot = "main" | "trim";
+export type FurnitureSlot = "main" | "trim" | ModelSlot;
 
 /**
  * What a part is made of: one of the piece's finish slots, or a fixed material by id (a hob's glass, a

@@ -10,8 +10,16 @@ import {
   Segmented,
   Select,
 } from "@keystone/ui";
-import { useEffect, useRef } from "react";
-import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, furnitureItem } from "../domain/furnitureCatalog";
+import { useEffect, useRef, useState } from "react";
+import {
+  FURNITURE_CATALOG,
+  FURNITURE_CATEGORIES,
+  furnitureItem,
+  importedItems,
+  itemSlots,
+  slotSpec,
+} from "../domain/furnitureCatalog";
+import { MODEL_UNITS, MODEL_UPS, modelSlotIndex } from "../domain/models";
 import { openingType, openingTypesOf, type OpeningCategory } from "../domain/openingTypes";
 import { roofShapeOf, turnRoof, type RoofShapeName } from "../domain/roofs";
 import { STAIR_LIMITS, stairRisersFor, stairWarnings, type StairWarning } from "../domain/stairs";
@@ -194,6 +202,7 @@ export function Inspector() {
       return (
         <>
           <FurnitureInspector pieces={[element]} />
+          <ModelPanel pieces={[element]} />
           <LightPanel pieces={[element]} />
           <FinishesPanel items={[element]} />
         </>
@@ -215,6 +224,7 @@ export function Inspector() {
       return (
         <>
           <FurnitureInspector pieces={furniture} />
+          <ModelPanel pieces={furniture} />
           <LightPanel pieces={furniture} />
           <FinishesPanel items={furniture} />
         </>
@@ -845,26 +855,25 @@ function finishFields(editor: Editor, items: readonly Finishable[]): FinishField
     case "Stair":
       return [{ label: "Treads", testId: "finish-treads", targets: on("treads"), prefer: PREFER.treads }];
     case "Furniture": {
-      const kinds = new Set(items.map((f) => (f as FurnitureEntity).item));
-      const slots = furnitureItem(first.item).slots;
-      const same = kinds.size === 1;
-      const trim = items.every((f) => furnitureItem((f as FurnitureEntity).item).slots.trim);
-      const fields: FinishFieldProps[] = [
-        {
-          label: same ? slots.main.label : "Main",
-          testId: "finish-main",
-          targets: on("main"),
+      // The slots every piece has: main and trim for catalog items, a slot per material for a model.
+      const catalogs = items.map((f) => furnitureItem((f as FurnitureEntity).item));
+      const same = new Set(items.map((f) => (f as FurnitureEntity).item)).size === 1;
+      const slots = itemSlots(catalogs[0]!).filter((slot) =>
+        catalogs.every((c) => itemSlots(c).includes(slot)),
+      );
+      const imported = catalogs.every((c) => c.model);
+      return slots.map((slot) => {
+        const spec = slotSpec(catalogs[0]!, slot);
+        const index = modelSlotIndex(slot);
+        const generic = slot === "main" ? "Main" : slot === "trim" ? "Trim" : `Material ${(index ?? 0) + 1}`;
+        return {
+          label: same && spec ? spec.label : generic,
+          testId: `finish-${slot}`,
+          targets: on(slot),
           prefer: PREFER.furniture,
-        },
-      ];
-      if (trim)
-        fields.push({
-          label: same && slots.trim ? slots.trim.label : "Trim",
-          testId: "finish-trim",
-          targets: on("trim"),
-          prefer: PREFER.furniture,
-        });
-      return fields;
+          ...(imported ? { emptyText: "As imported" } : {}),
+        };
+      });
     }
   }
 }
@@ -877,6 +886,9 @@ const FINISH_HINTS: Record<Finishable["kind"], string> = {
   Furniture:
     "Each piece shows its catalog finishes unless they’re set here; metal and glass parts keep theirs.",
 };
+
+const MODEL_FINISH_HINT =
+  "An imported model shows its own materials and textures until one is set here; a material set here is laid true to scale.";
 
 /** The surfaces of the selected walls, rooms, roof or stair and what they're finished with. */
 function FinishesPanel({ items }: { items: readonly Finishable[] }) {
@@ -891,7 +903,10 @@ function FinishesPanel({ items }: { items: readonly Finishable[] }) {
         ))}
       </div>
       <p className="inspector__hint">
-        {FINISH_HINTS[items[0]!.kind]} Or press <Kbd>K</Kbd> and click surfaces to paint them.
+        {items.every((e) => e.kind === "Furniture" && furnitureItem(e.item).model)
+          ? MODEL_FINISH_HINT
+          : FINISH_HINTS[items[0]!.kind]}{" "}
+        Or press <Kbd>K</Kbd> and click surfaces to paint them.
       </p>
     </Panel>
   );
@@ -1040,6 +1055,14 @@ function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) 
   const single = pieces.length === 1 ? pieces[0]! : null;
   const item = common(pieces.map((f) => f.item));
   const known = item !== null && furnitureItem(item).id === item;
+  const catalogs = pieces.map((f) => furnitureItem(f.item));
+  const imported = catalogs.every((c) => c.model);
+  const reference = catalogs.every((c) => c.model?.use === "reference");
+  const [keepShape, setKeepShape] = useState(true);
+  const options = [
+    ...FURNITURE_OPTIONS,
+    ...importedItems().map((i) => ({ value: i.id, label: i.name, group: "Imported" })),
+  ];
   const sizeField = (axis: 0 | 1 | 2, testId: string) => (id: string) => {
     const value = common(pieces.map((f) => f.size[axis]));
     return (
@@ -1049,7 +1072,7 @@ function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) 
         value={value === null ? "" : formatLength(value, units)}
         onCommit={(text) => {
           const mm = readLength(text, units, MIN_FURNITURE_SIZE);
-          return mm !== null && editor.resizeFurniture(ids, axis, mm);
+          return mm !== null && editor.resizeFurniture(ids, axis, mm, imported && keepShape);
         }}
       />
     );
@@ -1076,7 +1099,7 @@ function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) 
             testId="furniture-type"
             value={known ? item : ""}
             placeholder={item === null ? "Mixed" : "Unknown piece"}
-            options={FURNITURE_OPTIONS}
+            options={options}
             onChange={(next) => editor.setFurnitureItem(ids, next)}
           />
         )}
@@ -1104,14 +1127,26 @@ function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) 
       <Field label="Width">{sizeField(0, "furniture-width")}</Field>
       <Field label="Depth">{sizeField(1, "furniture-depth")}</Field>
       <Field label="Height">{sizeField(2, "furniture-height")}</Field>
-      <Field label="Off the floor">
+      {imported ? (
+        <label className="inspector__check">
+          <input
+            type="checkbox"
+            data-testid="furniture-keep-shape"
+            checked={keepShape}
+            onChange={(e) => setKeepShape(e.currentTarget.checked)}
+          />
+          Keep proportions
+        </label>
+      ) : null}
+      <Field label={reference ? "Base height" : "Off the floor"}>
         {(id) => (
           <CommitInput
             id={id}
             testId="furniture-elevation"
             value={elevation === null ? "" : formatLength(elevation, units)}
             onCommit={(text) => {
-              const mm = readLength(text, units, 0);
+              // Reference geometry keeps its file's height, which may be below the floor.
+              const mm = readLength(text, units, reference ? -1e7 : 0);
               return mm !== null && editor.updateFurniture(ids, { elevation: mm }, "Raise furniture");
             }}
           />
@@ -1146,9 +1181,87 @@ function FurnitureInspector({ pieces }: { pieces: readonly FurnitureEntity[] }) 
       </div>
       {UNIT_HINT}
       <p className="inspector__hint">
-        {single && furnitureItem(single.item).mount === "ceiling"
-          ? "Hangs from the ceiling: it goes to the middle of a room, and keeps to the ceiling as it moves."
-          : "Parts follow the size: a wider sofa gets more seat, not thicker arms. Drag a piece to move it; near a wall it stands against it."}
+        {reference
+          ? "Reference geometry: it stays where it’s put, never stands against walls and can go below the floor."
+          : imported
+            ? "An imported model stretches to the size it’s given. Drag a piece to move it; near a wall it stands against it."
+            : single && furnitureItem(single.item).mount === "ceiling"
+              ? "Hangs from the ceiling: it goes to the middle of a room, and keeps to the ceiling as it moves."
+              : "Parts follow the size: a wider sofa gets more seat, not thicker arms. Drag a piece to move it; near a wall it stands against it."}
+      </p>
+    </Panel>
+  );
+}
+
+const MODEL_UNIT_OPTIONS = MODEL_UNITS.map((u) => ({ value: u.id, label: u.name }));
+const MODEL_UP_OPTIONS = MODEL_UPS.map((u) => ({ value: u.id, label: u.name }));
+const MODEL_USES = [
+  { value: "furniture", label: "Furniture", title: "Stands on floors and against walls" },
+  { value: "reference", label: "Reference", title: "Stays where it's put, may go below the floor" },
+] as const;
+
+/** The imported model the selected pieces show (ADR 0012): its file's units and up axis, and its use. */
+function ModelPanel({ pieces }: { pieces: readonly FurnitureEntity[] }) {
+  const editor = useEditor();
+  const model = pieces[0] ? editor.modelOf(pieces[0]) : null;
+  if (!model || !pieces.every((f) => editor.modelOf(f)?.id === model.id)) return null;
+  const unit = MODEL_UNITS.find((u) => Math.abs(u.mm - model.unit) < 1e-9);
+  const count = editor.piecesOf(model.id).length;
+  return (
+    <Panel title="Imported model">
+      <Field label="File units">
+        {(id) => (
+          <Select
+            id={id}
+            testId="model-unit"
+            value={unit?.id ?? ""}
+            placeholder={`${model.unit} mm`}
+            options={MODEL_UNIT_OPTIONS}
+            onChange={(next) => {
+              const mm = MODEL_UNITS.find((u) => u.id === next)?.mm;
+              if (mm !== undefined) editor.setModelUnit(model.id, mm);
+            }}
+          />
+        )}
+      </Field>
+      <Field label="Up axis">
+        {(id) => (
+          <Select
+            id={id}
+            testId="model-up"
+            value={model.up}
+            options={MODEL_UP_OPTIONS}
+            onChange={(up) => editor.setModelUp(model.id, up)}
+          />
+        )}
+      </Field>
+      <Field label="Use">
+        {() => (
+          <Segmented
+            label="Use"
+            testId="model-use"
+            value={model.use}
+            options={MODEL_USES}
+            onChange={(use) => editor.setModelUse(model.id, use)}
+          />
+        )}
+      </Field>
+      <dl className="facts" data-testid="model-facts">
+        <dt>File</dt>
+        <dd>
+          {model.name}, {model.format.toUpperCase()}
+        </dd>
+        <dt>Triangles</dt>
+        <dd>{model.triangles.toLocaleString()}</dd>
+        <dt>Materials</dt>
+        <dd>{model.materials.length || 1}</dd>
+        <dt>Pieces</dt>
+        <dd>{count}</dd>
+      </dl>
+      <p className="inspector__hint">
+        {count > 1
+          ? `These settings change all ${count} pieces of ${model.name}.`
+          : "If it comes in the wrong size or lying down, its file uses other units or another up axis: set them here."}
       </p>
     </Panel>
   );

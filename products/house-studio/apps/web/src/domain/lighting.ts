@@ -1,4 +1,5 @@
 import { candela } from "@keystone/engine-3d/light";
+import { turnDirection } from "@keystone/engine-3d/panorama";
 import {
   isTimeZone,
   solarPosition,
@@ -12,6 +13,7 @@ import type {
   FurnitureEntity,
   InteriorLights,
   LightingSettings,
+  SkyPicture,
   ProjectEntity,
   SiteSettings,
   SkyKind,
@@ -233,8 +235,10 @@ export function validDate(date: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date;
 }
 
-/** Lighting with every field filled: the project's choices, else the defaults. */
-export type ResolvedLighting = Required<LightingSettings>;
+/** Lighting with every field filled: the project's choices, else the defaults; `hdri` null for the procedural sky. */
+export type ResolvedLighting = Required<Omit<LightingSettings, "hdri">> & {
+  readonly hdri: SkyPicture | null;
+};
 
 export function lightingOf(project: ProjectEntity, now = Date.now()): ResolvedLighting {
   const l = project.lighting ?? {};
@@ -245,6 +249,7 @@ export function lightingOf(project: ProjectEntity, now = Date.now()): ResolvedLi
     sky: l.sky ?? "clear",
     exposure: l.exposure ?? 0,
     interior: l.interior ?? "auto",
+    hdri: l.hdri ?? null,
   };
 }
 
@@ -272,6 +277,27 @@ export function sunDirection(azimuth: number, altitude: number, north: number): 
   const angle = north - azimuth;
   const flat = Math.cos(altitude);
   return [flat * Math.cos(angle), flat * Math.sin(angle), Math.sin(altitude)];
+}
+
+/**
+ * The sun an HDRI sky shows (ADR 0012) in place of the site's at the moment: `sun` points at it in the
+ * panorama's own frame (Three's axes, y up), and the sky is turned `turn` radians about the vertical. The
+ * day's sunrise and sunset stay `base`'s.
+ */
+export function panoramaSunState(
+  base: SunState,
+  sun: readonly [number, number, number],
+  turn: number,
+  north: number,
+): SunState {
+  const [x, y, z] = turnDirection(sun, turn);
+  const length = Math.hypot(x, y, z) || 1;
+  // Three's world to the model's: x stays, −z is y (north), y is up.
+  const direction: Vec3 = [x / length, -z / length, y / length];
+  const altitude = Math.asin(Math.max(-1, Math.min(1, direction[2])));
+  const tau = 2 * Math.PI;
+  const azimuth = (((north - Math.atan2(direction[1], direction[0])) % tau) + tau) % tau;
+  return { ...base, azimuth, altitude, direction };
 }
 
 export function sunState(site: SiteSettings, lighting: Pick<ResolvedLighting, "date" | "time">): SunState {

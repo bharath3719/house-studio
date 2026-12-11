@@ -1,6 +1,8 @@
-import { furnitureItem, itemSlots } from "./furnitureCatalog";
+import { furnitureItem, itemSlots, slotSpec } from "./furnitureCatalog";
+import type { FurnitureSlot } from "./furnitureModel";
 import type {
   FurnitureEntity,
+  ModelSlot,
   HouseEntity,
   LayerHatch,
   MaterialCategory,
@@ -442,7 +444,8 @@ export const MAX_PATTERN_SIZE = 10_000;
  * A surface that can take a finish: a wall face, a room's floor, ceiling or walls, a roof, a stair, or a
  * piece of furniture's main material or trim.
  */
-export type FinishSlot = WallSide | "floor" | "ceiling" | "walls" | "covering" | "treads" | "main" | "trim";
+export type FinishSlot =
+  WallSide | "floor" | "ceiling" | "walls" | "covering" | "treads" | "main" | "trim" | ModelSlot;
 
 /** One surface of one entity. */
 export interface FinishTarget {
@@ -510,8 +513,8 @@ export function shownFinish(
   const own = finishOf(entity, slot);
   if (own) return own;
   if (entity.kind === "Furniture") {
-    const slots = furnitureItem(entity.item).slots;
-    return slot === "main" ? slots.main.material : slot === "trim" ? slots.trim?.material : undefined;
+    // An imported model's slots show its own material until one is set.
+    return slotSpec(furnitureItem(entity.item), slot as FurnitureSlot)?.material ?? undefined;
   }
   return (FINISH_DEFAULTS as Partial<Record<FinishSlot, string>>)[slot];
 }

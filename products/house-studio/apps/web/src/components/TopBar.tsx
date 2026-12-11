@@ -67,7 +67,7 @@ export function TopBar() {
           label={
             importing
               ? "Importing…"
-              : "Import a plan to trace: a picture, PDF or DXF (or drop one on the view)"
+              : "Import a plan to trace (picture, PDF, DXF), a 3D model (glTF, OBJ, FBX, STL) or an HDRI sky, or drop one on the view"
           }
           testId="import-underlay"
           disabled={importing}

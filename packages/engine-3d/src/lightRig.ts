@@ -46,6 +46,23 @@ export interface SunLighting {
   readonly exposure: number;
   /** Lamps (lights tagged with `userData.candela`) shine; otherwise they're dark. */
   readonly interior: boolean;
+  /** A photographed sky in place of the procedural one (ADR 0012). */
+  readonly panorama?: SkyPanorama;
+}
+
+/**
+ * An HDRI sky: the panorama as the background and, prefiltered, the environment, both turned about the
+ * vertical. Its brightness is scaled so its sky lights the ground as the modelled sky would (`irradiance`
+ * is its own light on a level surface, ∫ L cos θ dω), and the sun light stands in for its sun.
+ */
+export interface SkyPanorama {
+  /** The panorama, equirectangular and linear. */
+  readonly background: Texture;
+  /** The same with its sun clipped, for image-based light. */
+  readonly environment: Texture;
+  /** Turn about the vertical, radians (Three's Euler y). */
+  readonly turn: number;
+  readonly irradiance: number;
 }
 
 const noRaycast = () => {};
@@ -93,6 +110,8 @@ export class LightRig {
   private readonly ground: Mesh;
   private readonly shadowGround = new ShadowMaterial({ opacity: 0.14 });
   private readonly litGround = new MeshStandardMaterial({ color: GROUND_ALBEDO, roughness: 1, metalness: 0 });
+  /** Under an HDRI sky the ground only catches shadows, darker than the studio's. */
+  private readonly panoramaGround = new ShadowMaterial({ opacity: 0.4 });
   private sky: SkyMesh | null = null;
   private readonly skyScale = uniform(1);
   private readonly skySaturation = uniform(1);
@@ -104,6 +123,8 @@ export class LightRig {
   private environmentAt = 0;
   private environmentTimer: ReturnType<typeof setTimeout> | undefined;
   private environmentStale = false;
+  /** The panorama texture the environment was made from, while an HDRI sky shows. */
+  private environmentSource: Texture | null = null;
   private lighting: SunLighting | null = null;
   private exposure = 1;
   private shadowKey = "";
@@ -161,8 +182,11 @@ export class LightRig {
       this.ground.material = this.shadowGround;
       this.exposure = 1;
       if (this.sky) this.scene.remove(this.sky);
+      this.clearPanorama();
       this.scene.environment = null;
       this.disposeEnvironment();
+    } else if (lighting.panorama) {
+      this.setPanorama(lighting, lighting.panorama);
     } else {
       const day = daylight(lighting.altitude, lighting.sky);
       const ground = groundIlluminance(lighting.altitude, day);
@@ -175,6 +199,11 @@ export class LightRig {
       this.sun.intensity = lighting.altitude > 0 ? day.sun * units : 0;
       this.hemisphere.intensity = 0;
       this.ground.material = this.litGround;
+      if (this.environmentSource) {
+        // From an HDRI sky back to the procedural one.
+        this.clearPanorama();
+        this.disposeEnvironment();
+      }
 
       const sky = this.ensureSky();
       const params = SKY_PARAMS[lighting.sky];
@@ -194,6 +223,7 @@ export class LightRig {
       if (!sky.parent) this.scene.add(sky);
       const moved =
         !was ||
+        !!was.panorama ||
         was.sky !== lighting.sky ||
         was.exposure !== lighting.exposure ||
         Math.abs(was.altitude - lighting.altitude) > 1e-6 ||
@@ -203,6 +233,48 @@ export class LightRig {
     this.applyLamps(this.scene);
     this.shadowKey = "";
     this.requestRender();
+  }
+
+  /**
+   * Lights the scene from a photographed sky: the sun light from the given direction at the modelled
+   * strength, the panorama as background and environment scaled to the modelled sky light, and a ground that
+   * only catches shadows, so the photograph's own ground shows.
+   */
+  private setPanorama(lighting: SunLighting, panorama: SkyPanorama): void {
+    const day = daylight(lighting.altitude, lighting.sky);
+    const ground = groundIlluminance(lighting.altitude, day);
+    this.exposure = adaptedExposure(ground) * Math.pow(2, lighting.exposure);
+    const units = RENDER_UNITS_PER_LUX * this.exposure;
+    const [r, g, b] = kelvinToRgb(sunKelvin(lighting.altitude));
+    this.sun.color.setRGB(r, g, b, SRGBColorSpace);
+    this.sun.intensity = lighting.altitude > 0 ? day.sun * units : 0;
+    this.hemisphere.intensity = 0;
+    this.ground.material = this.panoramaGround;
+    if (this.sky?.parent) this.scene.remove(this.sky);
+    const scale = (day.sky * units) / Math.max(panorama.irradiance, 1e-9);
+    this.scene.background = panorama.background;
+    this.scene.backgroundIntensity = scale;
+    this.scene.backgroundRotation.set(0, panorama.turn, 0);
+    this.scene.environmentIntensity = scale;
+    this.scene.environmentRotation.set(0, panorama.turn, 0);
+    if (this.environmentSource !== panorama.environment) {
+      this.disposeEnvironment();
+      this.environmentSource = panorama.environment;
+      this.pmrem ??= new PMREMGenerator(this.renderer);
+      this.environment = this.pmrem.fromEquirectangular(panorama.environment);
+      this.scene.environment = this.environment.texture as Texture;
+    }
+  }
+
+  /** Takes an HDRI sky's background and scaling off the scene (its environment goes with `disposeEnvironment`). */
+  private clearPanorama(): void {
+    if (!this.environmentSource && !(this.scene.background as Texture | null)?.isTexture) return;
+    this.environmentSource = null;
+    this.scene.background = null;
+    this.scene.backgroundIntensity = 1;
+    this.scene.backgroundRotation.set(0, 0, 0);
+    this.scene.environmentIntensity = 1;
+    this.scene.environmentRotation.set(0, 0, 0);
   }
 
   /** Sets the intensity of every lamp under `root` for whether lamps shine now. */
@@ -316,7 +388,8 @@ export class LightRig {
    * scene's image-based light and reflections.
    */
   private renderEnvironment(): void {
-    if (this.disposed || !this.environmentStale || !this.lighting || !this.sky) return;
+    if (this.disposed || !this.environmentStale || !this.lighting || this.lighting.panorama || !this.sky)
+      return;
     this.environmentStale = false;
     this.environmentAt = performance.now();
     const sky = this.sky;
@@ -345,6 +418,7 @@ export class LightRig {
     this.environmentStale = false;
     this.environment?.dispose();
     this.environment = null;
+    this.environmentSource = null;
   }
 
   dispose(): void {
@@ -356,6 +430,7 @@ export class LightRig {
     this.ground.geometry.dispose();
     this.shadowGround.dispose();
     this.litGround.dispose();
+    this.panoramaGround.dispose();
     for (const child of this.envScene.children) (child as Mesh).geometry.dispose();
     this.envGround.dispose();
   }

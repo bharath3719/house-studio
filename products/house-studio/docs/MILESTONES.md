@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-11 (M3 slice 2: DXF import)
+Status: Draft · Last updated: 2026-12-11 (M3 slice 3: imported models and HDRI skies)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -591,6 +591,52 @@ Checked by eye in the built-in browser on WebGPU, in the dark and light themes, 
 - The dimension tool doesn't snap to drawings yet.
 
 Not checked by eye: a real architect's DXF, a drawing in feet and inches, survey coordinates far from the origin, Safari, Firefox and the WebGL2 fallback.
+
+### Slice 3: Imported models and HDRI skies ✔ (2026-12-11)
+
+Design in [ADR 0012](../../../docs/decisions/0012-imported-models-and-hdri-skies.md): every model is converted once into a GLB asset, a `Model` entity describes it, and its pieces are furniture.
+
+- **Reading models** (`convertModel` in `@keystone/engine-3d`, Three's loaders loaded only for an import): GLB and glTF (with their `.bin` and textures, Draco and meshopt; KTX2 refused with a reason), OBJ with its MTL and textures, FBX (binary and ASCII) and STL (binary and ASCII). Files dropped or picked together are matched by name; a missing texture is left out and named in the notice. Phong and Lambert materials become metal-rough, textures are capped at 2048 px, cameras, lights, lines, skins and morphs are dropped, and over 2 million triangles is refused (over 300 000 a notice warns).
+- **`Model` entity,** document schema v14 (v13 loads unchanged): a name, its GLB `asset`, the `format`, `unit` (mm per file unit), `up` (which file axis is up), `bounds` and an `outline` seen from above (traced from its triangles by `silhouette`, new in `@keystone/geometry`), its material names, triangles and `use`.
+  - Units come from the file (glTF metres, FBX's unit scale), else are guessed from the size, as furniture or a building; the notice says when it's a guess.
+  - The same file imported again adds a piece of the same model.
+- **Pieces** are `Furniture` with `item: "model:<id>"`: counted, selected, moved, nudged, turned, deleted, on levels, with their outline in the plan and a card under **Imported** in the catalog (an unused model has a remove button there).
+  - A furniture model stands against walls and into corners like a catalog piece. Anything over 5 m on a side starts as **reference**: placed at its file's coordinates, below the floor if the file says so, never against walls.
+  - Sizes keep their proportions (Keep proportions in the panel turns that off).
+  - The **Imported model** panel changes the file's units and up axis for every piece (reference pieces keep the file's origin in place), and its use.
+- **Finishes:** each of the model's materials is a slot named after it, showing the file's own material until a library material is set from the panel or the paint tool; set ones get UVs in metres.
+- **Display:** `ModelLibrary` parses each GLB once (`readGlb`: world transforms baked in, one geometry per material) and shares it between pieces; a piece shows as a box while loading or if its file is missing. Edges are drawn up to 150 000 triangles, and selection outlines reuse them.
+- **HDRI skies:** a Radiance `.hdr` or OpenEXR `.exr` panorama (dropped, imported, or from **Import HDRI** in Sun and sky) is kept as RGBE, at most 2048 px wide, and named in the project's lighting.
+  - `analysePanorama` finds its sun and how much light its sky gives. The sun light comes from the picture's sun, turned with the picture by **Turn sky** (in the panel and the sun bar, one undo step a drag), and the picture decides the weather: clear with a sun, overcast without.
+  - Its sky is scaled to a real sky's light at that sun's altitude (sun clipped from the environment so it isn't counted twice). The ground becomes a shadow catcher, so the photograph's own ground shows the house's shadow.
+  - Remove goes back to the modelled sky.
+- `@keystone/file-io` gained RGBE reading and writing, panorama sniffing and model sniffing (GLB, glTF, OBJ, MTL, FBX, STL, binary STL by its length); file names containing brackets or dots no longer break numbering (`nextName`).
+
+**Verified:** 578 unit tests and 36 Playwright tests.
+
+- 46 new unit tests:
+  - silhouettes: rectangles, L shapes, separate parts, holes, edge-on triangles, specks;
+  - RGBE: run-length and flat, bottom row first, damaged files, shrinking; OpenEXR, GLB, FBX, STL (binary by its length), glTF, OBJ and MTL sniffing;
+  - model conversion: an ASCII STL, an OBJ's materials from its MTL in order, an OBJ whose MTL is missing, node transforms baked in, a glTF's missing `.bin` named, empty, oversized and KTX2 models refused;
+  - panoramas: Three's equirectangular directions and turns, no sun in an even sky, a sun found and clipped, spots below the horizon or too faint ignored;
+  - models in the domain: up axes, unit guesses, measuring, fitting a piece, placement, the file's origin kept, items, slots and finishes, assets; the HDRI sun turned with the picture; names with brackets; file sniffing in the app.
+- 4 new Playwright tests:
+  - An OBJ stool with its MTL, written in the test: imported with both files, guessed in metres to the millimetre, two finish slots showing Oak and Linen, feet and back by undo, a proportional resize, a fabric on one material only, under Imported in the catalog, the import undone as one step and redone, kept over a reload.
+  - A 20 × 12 m STL site: reference geometry at its file's coordinates 500 mm below the floor, made furniture (brought up) and back, and turned y up with the file's origin kept.
+  - An MTL alone and a square HDR refused with reasons.
+  - An HDR panorama with a sun, written in the test: its sun 28° up in the south, a quarter turn moving it east and undone, kept over a reload, removed and undone; a panorama without a sun gives overcast light.
+- Every earlier Playwright test, both demos included, still passes.
+
+Checked by eye in the built-in browser on WebGPU: a chair OBJ with Oak and Linen materials dropped on the plan came in at 480 × 480 × 920 mm with its outline in the plan; an afternoon-sky HDR dropped after it put the sun 35° up in the south-west, with the chair's shadow on the photograph's ground and the sky behind it. That check found and fixed one thing: the model was measured in its file's units rounded to a tenth before scaling, so a 920 mm chair in metres came in at 900 mm; it's now measured at its unit.
+
+**Not yet:**
+
+- No BVH or instancing: very heavy models cost frame time and picking time; parsing runs on the main thread.
+- Models keep only what glTF PBR can say; KTX2 textures, animations and FBX's less common materials don't come through.
+- Model pieces don't follow walls (like all furniture), and reference geometry doesn't cut floors or join walls.
+- An HDRI sky ignores the site's time (the picture's sun is the sun); interiors lit by it are brighter than real ones, as with the modelled sky.
+
+Not checked by eye: real manufacturer GLB and FBX files, a large site model, real HDRI photographs, Safari, Firefox and the WebGL2 fallback.
 
 ## M4: Import v2, automatic recognition (the differentiator)
 

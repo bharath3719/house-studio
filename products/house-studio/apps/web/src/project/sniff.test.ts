@@ -25,6 +25,23 @@ describe("sniffing files", () => {
     expect(isCompressed(bytes("  0\nSECTION\n"))).toBe(false);
   });
 
+  it("knows 3D models and HDRI panoramas", () => {
+    expect(sniff(bytes("glTF", 2, 0, 0, 0))).toBe("glb");
+    expect(sniff(bytes('{"asset":{"version":"2.0"},"scenes":[]}'))).toBe("gltf");
+    expect(sniff(bytes("# made by hand\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"))).toBe("obj");
+    expect(sniff(bytes("newmtl Oak\nKd 0.6 0.4 0.2\n"))).toBe("mtl");
+    expect(sniff(bytes("Kaydara FBX Binary  ", 0, 0x1a, 0))).toBe("fbx");
+    expect(sniff(bytes("; FBX 7.4.0 project file\n"))).toBe("fbx");
+    expect(sniff(bytes("solid part\n  facet normal 0 0 1\n"))).toBe("stl");
+    // Binary STL has no magic: an 80-byte header, a triangle count, and 50 bytes a triangle.
+    const stl = new Uint8Array(84 + 50);
+    stl[80] = 1;
+    expect(sniff(stl.subarray(0, 84), stl.length)).toBe("stl");
+    expect(sniff(stl.subarray(0, 84), stl.length + 1)).toBe("unknown");
+    expect(sniff(bytes("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n"))).toBe("hdr");
+    expect(sniff(bytes(0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0))).toBe("exr");
+  });
+
   it("doesn't trust anything else", () => {
     expect(sniff(bytes("hello world"))).toBe("unknown");
     expect(sniff(bytes())).toBe("unknown");
