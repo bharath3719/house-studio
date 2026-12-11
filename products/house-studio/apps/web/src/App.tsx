@@ -1,7 +1,9 @@
 import { AppShell } from "@keystone/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Inspector } from "./components/Inspector";
+import { CrashScreen } from "./components/CrashScreen";
 import { ExportDialog } from "./components/ExportDialog";
+import { HelpDialog } from "./components/HelpDialog";
 import { PagePicker } from "./components/PagePicker";
 import { PlanCanvas } from "./components/PlanCanvas";
 import { StatusLine } from "./components/StatusLine";
@@ -9,9 +11,12 @@ import { ToolRail } from "./components/ToolRail";
 import { Brand, TopBar } from "./components/TopBar";
 import { ViewOverlays, ViewportOverlays } from "./components/ViewportOverlays";
 import { EditorContext } from "./editor/context";
-import { Editor } from "./editor/Editor";
+import { Editor, ProjectStartError } from "./editor/Editor";
 import { isUnderlay } from "./domain/schema";
 import { loadViewMode, type ViewMode } from "./editor/views";
+import { loadWelcomed } from "./onboarding/prefs";
+import { appTelemetry, lastCrash, sessionStart, setCrashContext } from "./telemetry";
+import type { CrashReport } from "@keystone/telemetry";
 
 const noSubscription = () => () => {};
 
@@ -27,6 +32,8 @@ export function App() {
   const planRef = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  /** The renderer started but the project saved in the browser couldn't be shown (ADR 0014). */
+  const [projectFailure, setProjectFailure] = useState<{ report: CrashReport | null } | null>(null);
   const [initialMode] = useState(loadViewMode);
   const mode = useViewMode(editor, initialMode);
 
@@ -47,7 +54,13 @@ export function App() {
       },
       (error: unknown) => {
         console.error(error);
-        if (!cancelled) setFailure(error instanceof Error ? error.message : String(error));
+        if (cancelled) return;
+        if (error instanceof ProjectStartError) {
+          const telemetry = appTelemetry();
+          setProjectFailure({
+            report: telemetry.report(error.cause, "start") ?? telemetry.crashes().at(-1) ?? null,
+          });
+        } else setFailure(error instanceof Error ? error.message : String(error));
       },
     );
     return () => {
@@ -55,6 +68,40 @@ export function App() {
       created?.dispose();
     };
   }, []);
+
+  // Telemetry (ADR 0014): the editor's usage events, its context for crash reports, crashes and a lost GPU
+  // told in a notice; and the Start dialog on a browser's first visit.
+  useEffect(() => {
+    if (!editor) return;
+    const telemetry = appTelemetry();
+    setCrashContext(() => editor.crashContext());
+    const stops = [
+      editor.onUsage((event) => telemetry.track(event)),
+      editor.viewport.onDeviceLost((message) => {
+        telemetry.report(new Error(message), "gpu");
+        editor.showNotice("The graphics stopped working. Reload to carry on: your work is saved.", "error", {
+          action: { label: "Reload", run: () => location.reload() },
+          duration: 3_600_000,
+        });
+      }),
+      lastCrash.subscribe(() => {
+        if (!lastCrash.get()) return;
+        editor.showNotice("Something went wrong. Your work is saved.", "error", {
+          action: { label: "Details", run: () => editor.openHelp("privacy") },
+          duration: 10_000,
+        });
+      }),
+    ];
+    if (telemetry.sharing)
+      telemetry.track(
+        sessionStart({ renderer: editor.backend, units: editor.units, view: editor.state.get().viewMode }),
+      );
+    if (!loadWelcomed() && editor.elements().length === 0) editor.openHelp("start");
+    return () => {
+      for (const stop of stops) stop();
+      setCrashContext(null);
+    };
+  }, [editor]);
 
   const viewport = (
     <div className="viewport" data-testid="viewport" data-ready={editor ? "true" : "false"} data-view={mode}>
@@ -90,6 +137,8 @@ export function App() {
     </div>
   );
 
+  if (projectFailure) return <CrashScreen problem="project" report={projectFailure.report} />;
+
   return (
     <EditorContext.Provider value={editor}>
       <AppShell
@@ -101,6 +150,7 @@ export function App() {
       />
       {editor ? <PagePicker /> : null}
       {editor ? <ExportDialog /> : null}
+      {editor ? <HelpDialog /> : null}
     </EditorContext.Provider>
   );
 }

@@ -122,6 +122,13 @@ export function TopBar() {
         active={state.showPerf}
         onClick={() => editor.togglePerf()}
       />
+      <ToolButton
+        icon="help"
+        label="Help: ways to start, samples, shortcuts and privacy"
+        shortcut="?"
+        testId="help-open"
+        onClick={() => editor.openHelp("start")}
+      />
     </>
   );
 }

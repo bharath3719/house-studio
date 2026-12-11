@@ -30,7 +30,7 @@ function saveExpanded(expanded: boolean): void {
   }
 }
 
-interface ToolEntry {
+export interface ToolEntry {
   readonly tool: ToolId;
   readonly icon: IconName;
   /** One of it, for the icon rail's tooltip. */
@@ -41,7 +41,7 @@ interface ToolEntry {
 }
 
 /** The drawing tools, in rail order. */
-const TOOLS: readonly ToolEntry[] = [
+export const TOOLS: readonly ToolEntry[] = [
   { tool: "select", icon: "cursor", label: "Select", group: "Select", shortcut: "V" },
   { tool: "wall", icon: "wall", label: "Wall", group: "Walls", shortcut: "L" },
   { tool: "door", icon: "door", label: "Door", group: "Doors", shortcut: "O" },
@@ -192,6 +192,7 @@ function ToolIcons({ onExpand }: { onExpand: () => void }) {
           label={t.label}
           shortcut={t.shortcut}
           active={state.tool === t.tool}
+          testId={`tool-${t.tool}`}
           onClick={() => editor.setTool(t.tool)}
         />
       ))}

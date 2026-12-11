@@ -4,6 +4,7 @@ import type { EditorView } from "../editor/views";
 import { useSignal } from "../lib/signal";
 import { DimensionLayer } from "./DimensionLayer";
 import { DrawingOverlay } from "./DrawingOverlay";
+import { FirstSteps } from "./FirstSteps";
 import { LevelBar } from "./LevelBar";
 import { RoomLabels } from "./RoomLabels";
 import { NorthArrow, SunBar } from "./SunAndSky";
@@ -34,6 +35,7 @@ export function ViewportOverlays() {
   return (
     <>
       <LevelBar />
+      <FirstSteps />
       {state.showPerf ? <PerfOverlay /> : null}
       {empty && state.tool !== "underlay" ? (
         <div className="viewport__hint">{emptyHint(state.tool, underlayKind(editor.shownUnderlays()))}</div>
@@ -46,6 +48,16 @@ export function ViewportOverlays() {
           data-testid="notice"
         >
           {notice.text}
+          {notice.action ? (
+            <button
+              type="button"
+              className="toast__action"
+              data-testid="notice-action"
+              onClick={() => notice.action?.run()}
+            >
+              {notice.action.label}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </>
@@ -94,8 +106,8 @@ function emptyHint(tool: string, kind: "none" | "picture" | "drawing") {
     );
   return (
     <>
-      Press <Kbd>L</Kbd> to draw walls, then <Kbd>O</Kbd> for doors and <Kbd>N</Kbd> for windows. To trace an
-      existing plan, drop its picture, PDF or DXF here
+      Press <Kbd>L</Kbd> to draw walls, or drop a plan&apos;s picture, PDF or DXF here to trace it. Samples
+      and shortcuts: <Kbd>?</Kbd>
     </>
   );
 }

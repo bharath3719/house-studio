@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-11 (M3 slice 4: exports)
+Status: Draft · Last updated: 2026-12-11 (M3 slice 5: onboarding, samples, crash reports and analytics)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -672,6 +672,47 @@ Checked by eye in the built-in browser on WebGPU, on an 8 × 6 m house with a pa
 - No elevations, sections, DXF or SVG drawings and no path-traced stills (M5), no IFC (M4).
 
 Not checked by eye: the files opened in Blender, SketchUp, Twinmotion or Lumion; the PDF printed on paper; imperial sheets; Safari and Firefox (which download rather than show a save dialog); the WebGL2 fallback.
+
+### Slice 5: Onboarding, samples, crash reports and analytics ✔ (2026-12-11)
+
+Design in [ADR 0014](../../../docs/decisions/0014-onboarding-samples-and-telemetry.md): onboarding teaches through the real tools, samples are saved documents built by scripted runs of the editor, and crash reports and usage analytics are opt-in, anonymous and visible.
+
+- **Start dialog:** opens by itself on a browser's first visit when the project is empty, with four ways in: Draw a house (the wall tool and the first steps), Trace a plan (the import picker), Open a project, or a sample. Once closed it stays closed; **Help** in the top bar and **?** open it again. Its other tabs are **Shortcuts** (every key, the tools' taken from the tool rail) and **Privacy**.
+- **First steps:** a card at the bottom left with six steps to a first house (walls, a room, a door and a window, a roof, furniture, an export), ticked from the document as it changes, so undo unticks them. Each step's button starts its tool. It shows after Draw a house until it's closed (per browser). An empty project's hint now points to samples and shortcuts under ?.
+- **Samples:** the Family house (the M2 demo's house, its first floor named: 2 storeys, 3 bedrooms, 143 m², London on a summer evening) and the City flat (1 level, 2 bedrooms, 80 m², New York on a spring morning).
+  - Each opens in 3D with its sun and every level showing, as one undo step that replaces the project; a notice says undo brings back what was there.
+  - Each is its own chunk (16 and 27 KB of JSON) with a 640 × 360 WebP thumbnail made by the PNG export.
+  - They're built by Playwright runs with `WRITE_SAMPLES=1`, never by hand; `apps/web/src/samples/README.md` says how.
+- **Crash reports** come from uncaught errors and rejections, render errors (an error boundary), a lost GPU device and a project that can't open at start.
+  - A report has the kind, the message scrubbed of paths, URLs, email addresses, quoted file names and long numbers, a stack cut down to the app's own files, the version and build, the browser and OS families, the renderer, view and tool, how many of each kind of thing the project has, and the last 10 usage events. The same error twice in a session is one report.
+  - The last 10 are kept in the browser whether or not sharing is on, and listed under Privacy to download or copy.
+  - An error during use shows "Something went wrong. Your work is saved." with Details; a lost GPU offers Reload.
+  - A render crash, or a project that won't open, shows a recovery screen: Reload, Download the project (a `.hsproj` made from what's saved in the browser), Start with an empty project (the project is set aside, never deleted, and Privacy offers it) and Download the report.
+- **Usage analytics, off until turned on:** one switch, offered in the Start dialog (unless the browser sends Global Privacy Control or Do Not Track) and under Privacy.
+  - Eight events from a fixed vocabulary with no free text: the session's start, new and opened projects, samples, the first use of each tool, imports and exports and whether they worked, and the first steps with their minutes.
+  - With it on, Privacy shows exactly what waits and what has been sent. Turning it off deletes the install id and the queue.
+  - Nothing is sent unless the build names an endpoint (`VITE_TELEMETRY_URL`). None does until M6's API, so this build sends nothing and Privacy says so.
+- `@keystone/telemetry` is new, with no dependencies: consent, the queue and batching, crash reports, scrubbing, browser and OS families, and the browser wiring. The app's version is 0.3.0 plus the short commit, shown under Privacy. `@keystone/engine-3d`'s viewport reports a lost GPU device (`onDeviceLost`), and `@keystone/ui` gained help, keyboard, shield and check icons.
+
+**Verified:** 658 unit tests and 42 Playwright tests (with 3 more that run only with `WRITE_SAMPLES`).
+
+- 32 new unit tests:
+  - telemetry: scrubbing messages (paths with spaces in them too) and stacks from V8, Firefox and Safari, browser and OS families, sharing on and off with its install id, the queue's limits and batches, failed sends dropped, crash reports deduplicated, capped and kept, and the envelope;
+  - first steps ticked from a document;
+  - every sample card has a document, and each document is whole: its rooms match its walls, walls match their types, openings sit on walls, furniture and materials are known, and no imported files are needed.
+- 5 new Playwright tests: a first visit opens the Start dialog, a sample opens and undoes in one step and is kept over a reload, and the dialog isn't shown again; Draw a house ticks the first steps as walls, a room, a door and a window go in, and closed they stay closed; Help opens from the top bar and ? shows the shortcuts; sharing is off until turned on, then Privacy shows what waits (never the project's name), and off deletes the queue and install id, with no request leaving the page; a crash is kept and scrubbed, the editor carries on, and the report survives a reload.
+- 3 Playwright runs that write the samples: the City flat built in the plan, and a thumbnail for each sample, opened through the Start dialog.
+- Every earlier Playwright test, both demos included, still passes.
+
+Checked by eye in the built-in browser on WebGPU: the Help dialog's three tabs; the Family house (93 objects, 48 pieces of furniture, 11 rooms, the 19:30 sun) and the City flat (59 objects, 39 pieces, 5 rooms) opened, undone in one step and redone; ? opening the shortcuts. That check led to three fixes: the thumbnails are now taken from cameras set in degrees after the first ones came out far off and lit from behind, the flat's card said 78 m² where its rooms add up to 80.4, and a sample opened with only the active level showing. Writing the tests led to two more: a path ending in a file name with spaces was only half scrubbed ("<path> plan.hsproj"), and the folded tool rail's buttons had no test ids.
+
+**Not yet:**
+
+- Nothing is sent anywhere until a build names an endpoint, which waits for the M6 API. Production stacks are minified, and source maps aren't shipped yet.
+- The samples use no imported files (pictures, models or skies), so tracing has no sample yet; the M3 demo run's plan picture could become one.
+- Help and the samples are in English only, with metric facts.
+
+Not checked by eye: the recovery screen after a real render crash or lost GPU (the tests throw errors in the page), Global Privacy Control or Do Not Track hiding the offer, Safari and Firefox, the WebGL2 fallback.
 
 ## M4: Import v2, automatic recognition (the differentiator)
 

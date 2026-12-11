@@ -14,7 +14,7 @@ Like the keystone of an arch, the shared foundation in `packages/` is the piece 
 
 ```
 products/<codename>/   one folder per product: its docs, apps and product-only code
-packages/              shared libraries any product can use (UI, 3D engine, geometry, file I/O, auth…)
+packages/              shared libraries any product can use (UI, 3D engine, geometry, file I/O, telemetry, auth…)
 docs/
   ROADMAP.md           portfolio roadmap: what is now, next, later
   IDEAS.md             idea backlog with a template for new products

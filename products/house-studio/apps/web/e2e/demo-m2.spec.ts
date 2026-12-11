@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Demo, drawM1House, openEditor } from "./demoHouse";
+import { writeSample } from "./samples";
 
 /**
  * The M2 demo, end to end: the M1 house made a home. A stair in the hall (its front door slid along to
@@ -288,6 +289,19 @@ test("M2 demo: the M1 house with a stair, a roof, finishes, furniture and lights
   // Out of sight inside the house, no room's label shows through the walls and roof.
   await expect(page.getByTestId("room-label")).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("house-evening.png") });
+  // The Family house sample is this house, this evening (WRITE_SAMPLES=1 to write it again).
+  await writeSample(page, {
+    id: "family-house",
+    name: "Family house",
+    prepare: async () => {
+      await level("Level 1").click();
+      const name = page.getByTestId("level-name");
+      await name.fill("First floor");
+      await name.press("Enter");
+      await name.press("Escape");
+      await level("Ground floor").click();
+    },
+  });
 
   // Dusk: the lamps come on by themselves. With the roof off and the upper floor hidden, the ground floor
   // shows its rooms lit.

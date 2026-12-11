@@ -4,3 +4,5 @@ dist
 playwright-report
 test-results
 pnpm-lock.yaml
+# Sample projects are written by scripted editor runs, one entity a line (see their README).
+products/house-studio/apps/web/src/samples/*.json

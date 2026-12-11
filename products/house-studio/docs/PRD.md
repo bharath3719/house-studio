@@ -53,6 +53,7 @@ Anyone with a house in mind, or a plan on paper, can produce a precise, beautifu
 - Undo/redo, autosave, local project files
 - Export: glTF, OBJ, PNG render, PDF floor plan (done, M3 slice 4: [ADR 0013](../../../docs/decisions/0013-exports.md))
 - Metric and imperial units
+- Onboarding (a Start dialog, a first-steps list, Help with every shortcut), sample projects, and crash reports and usage analytics that are opt-in, anonymous and visible (done, M3 slice 5: [ADR 0014](../../../docs/decisions/0014-onboarding-samples-and-telemetry.md))
 
 **P1: differentiation and launch (M4 to M6)**
 
@@ -80,7 +81,7 @@ Unscheduled feature ideas (more types and materials behind a click, pre-built ho
 - **Load:** editor interactive in under 3 s on broadband; typical project opens in under 2 s.
 - **Reliability:** autosave every change; no data loss on crash or tab close; every import is a single undo step.
 - **Offline:** core modeling works offline (local-first).
-- **Privacy:** uploaded plans and projects are private by default; never used for training without explicit opt-in.
+- **Privacy:** uploaded plans and projects are private by default; never used for training without explicit opt-in. Usage analytics and crash reports are shared only once switched on, never carry names, files or plans, and the app shows exactly what it sends.
 - **Accessibility:** full keyboard operation of tools and panels; WCAG AA for UI chrome.
 
 ## 7. Success metrics

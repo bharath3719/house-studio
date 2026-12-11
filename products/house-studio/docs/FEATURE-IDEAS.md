@@ -31,9 +31,9 @@ Two things several ideas need:
 
 ## 3. Pre-built houses
 
-- **Status:** Idea
+- **Status:** Idea; two sample projects to start from done (M3 slice 5, 2026-12-11: [ADR 0014](../../../docs/decisions/0014-onboarding-samples-and-telemetry.md))
 - **Asked (2026-12-06):** choose a kind of house (1, 2 or 3 BHK, duplex, villa, other types) and the size of the land, and get a complete, good-looking house to start from.
-- **Planned:** sample projects in M3; AI layout generation from a brief is P2 in the PRD.
+- **Planned:** AI layout generation from a brief is P2 in the PRD. The samples (a family house and a city flat) are built by scripted editor runs, so more kinds of house can be added the same way.
 - **Likely shape:** a library of designed templates first, fitted to the plot's size and setbacks, then generation from a brief. The result is an ordinary editable document (walls, openings, rooms, roofs, stairs), committed as one undo step.
 - **Open questions:** which kinds of house and which regions come first; fitting templates to plots (stretching rooms within limits, or picking the nearest of several sizes); local rules such as setbacks, and whether to offer orientation preferences.
 

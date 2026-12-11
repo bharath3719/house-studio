@@ -1,6 +1,6 @@
 {
   "name": "@house-studio/web",
-  "version": "0.0.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,6 +16,7 @@
     "@keystone/engine-3d": "workspace:*",
     "@keystone/file-io": "workspace:*",
     "@keystone/geometry": "workspace:*",
+    "@keystone/telemetry": "workspace:*",
     "@keystone/ui": "workspace:*",
     "fflate": "catalog:",
     "pdfjs-dist": "catalog:",

@@ -1,6 +1,6 @@
 # Architecture: `house-studio`
 
-Status: Draft · Last updated: 2026-12-11 · Stack per [ADR 0002](../../../docs/decisions/0002-web-first-typescript-threejs.md) · Plan view per [ADR 0003](../../../docs/decisions/0003-plan-view-svg-from-plan-model.md) · Wall types per [ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md) · Roofs per [ADR 0005](../../../docs/decisions/0005-roofs-from-footprints-by-weighted-skeleton.md) · Stairs per [ADR 0006](../../../docs/decisions/0006-stairs-and-slab-openings.md) · Materials per [ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md) · Furniture per [ADR 0008](../../../docs/decisions/0008-furniture-from-a-parametric-catalog.md) · Lighting per [ADR 0009](../../../docs/decisions/0009-lighting-sun-sky-and-light-fittings.md) · Underlays and assets per [ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md) · DXF drawings per [ADR 0011](../../../docs/decisions/0011-dxf-drawings-as-underlays.md) · Imported models and HDRI skies per [ADR 0012](../../../docs/decisions/0012-imported-models-and-hdri-skies.md) · Exports per [ADR 0013](../../../docs/decisions/0013-exports.md)
+Status: Draft · Last updated: 2026-12-11 · Stack per [ADR 0002](../../../docs/decisions/0002-web-first-typescript-threejs.md) · Plan view per [ADR 0003](../../../docs/decisions/0003-plan-view-svg-from-plan-model.md) · Wall types per [ADR 0004](../../../docs/decisions/0004-wall-types-in-the-document.md) · Roofs per [ADR 0005](../../../docs/decisions/0005-roofs-from-footprints-by-weighted-skeleton.md) · Stairs per [ADR 0006](../../../docs/decisions/0006-stairs-and-slab-openings.md) · Materials per [ADR 0007](../../../docs/decisions/0007-materials-and-finishes.md) · Furniture per [ADR 0008](../../../docs/decisions/0008-furniture-from-a-parametric-catalog.md) · Lighting per [ADR 0009](../../../docs/decisions/0009-lighting-sun-sky-and-light-fittings.md) · Underlays and assets per [ADR 0010](../../../docs/decisions/0010-underlays-and-project-assets.md) · DXF drawings per [ADR 0011](../../../docs/decisions/0011-dxf-drawings-as-underlays.md) · Imported models and HDRI skies per [ADR 0012](../../../docs/decisions/0012-imported-models-and-hdri-skies.md) · Exports per [ADR 0013](../../../docs/decisions/0013-exports.md) · Onboarding, samples and telemetry per [ADR 0014](../../../docs/decisions/0014-onboarding-samples-and-telemetry.md)
 
 ## 1. The one rule
 
@@ -231,6 +231,8 @@ Budget: < 50 ms from edit to updated frame for a typical edit. Hot paths can mov
 - **Local-first:** the document lives in memory and persists continuously to OPFS/IndexedDB. Works offline.
 - **Assets** (ADR 0010): binary files the document refers to (underlay pictures, DXF drawings, model GLBs and HDRI skies; `documentAssets` lists them) live beside it in an `AssetStore` from `@keystone/doc-model`, named by the SHA-256 of their bytes, in OPFS `assets/` behind a memory cache. They're immutable, so undo never touches them; they're written before the commit that refers to them, and unused ones older than an hour are swept when a session starts.
 - **Project file:** `.hsproj`, a zip containing `document.json` and an `assets/<id>` entry for each asset the document uses (listed in the manifest; already-compressed images stored as they are, drawings deflated); thumbnails later. Versioned schema with migrations.
+- **Crashes** (ADR 0014): autosave keeps every commit, so a crash loses nothing committed. A project that can't be shown at start is set aside in storage (never deleted) and the editor starts empty; reports are kept on the device and shared only with consent.
+- **Samples** (ADR 0014) are saved documents bundled with the app, each its own chunk, opened as one command that replaces the document.
 - **Cloud (M6):** projects sync to the backend; version history is snapshots plus patch logs.
 
 ## 8. Collaboration (M6)
@@ -250,6 +252,7 @@ Importers, exporters, element generators and tools register through typed interf
 | Document store, commands, undo, CRDT adapter (`doc-model`)               | House schema and migrations                                |
 | Generic parsers (`file-io`: DXF today), importer registry later          | Semantic interpretation (DXF layers → walls, IFC → native) |
 | Design system (`ui`)                                                     | Editor layout, tool palettes, inspectors                   |
+| Consent, event queue, scrubbing, crash reports (`telemetry`)             | Usage event vocabulary, Start dialog, first steps, samples |
 
 ## 11. Testing and quality gates
 

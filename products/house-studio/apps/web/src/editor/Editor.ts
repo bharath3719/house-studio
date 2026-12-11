@@ -272,8 +272,13 @@ import {
   type WallLine,
 } from "../domain/walls";
 import { Signal } from "../lib/signal";
+import { firstSteps, type FirstStep, type StepId } from "../onboarding/firstSteps";
+import { loadExported, loadFirstSteps, saveExported, saveFirstSteps } from "../onboarding/prefs";
+import { SAMPLES, loadSample } from "../samples";
+import type { UsageEvent } from "../telemetry";
 import { chooseFiles, chooseSaveTarget, openFile, saveFile, writeSaveTarget } from "../project/files";
 import { decodeProject, encodeProject, projectFileName } from "../project/hsproj";
+import { AUTOSAVE_KEY } from "../project/rescue";
 import { readDrawing, type DrawingImport } from "../project/importDrawing";
 import { MODEL_SLOW_TRIANGLES, readModel, type ModelImport } from "../project/importModel";
 import { readSky, type SkyImport } from "../project/importSky";
@@ -340,7 +345,6 @@ import {
   type ViewMode,
 } from "./views";
 
-const AUTOSAVE_KEY = "autosave.json";
 /** Unused assets younger than this survive a new session, so another tab's fresh import isn't lost. */
 const ASSET_GRACE_MS = 3_600_000;
 /** Walls traced from an underlay are at least this thick (thinner ink is a line), mm. */
@@ -363,6 +367,15 @@ const CLICK_SLOP = 4;
 const HANDLE_PX = 10;
 /** How far (mm) two pieces' heights must overlap for one to stand beside the other when placed. */
 const NEIGHBOUR_OVERLAP = 50;
+
+/** The editor started its renderer but couldn't show the project autosave kept (ADR 0014). */
+export class ProjectStartError extends Error {
+  override name = "ProjectStartError";
+  constructor(override readonly cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    if (cause instanceof Error && cause.stack) this.stack = cause.stack;
+  }
+}
 
 export interface EditorState {
   tool: ToolId;
@@ -393,7 +406,12 @@ export interface Notice {
   id: number;
   text: string;
   tone: "info" | "error";
+  /** A button in the notice. */
+  action?: { label: string; run: () => void };
 }
+
+/** The Help dialog's tabs (ADR 0014). */
+export type HelpTab = "start" | "shortcuts" | "privacy";
 
 /** Where a surface's material comes from: itself, the room a wall face looks into, its wall type, or a default. */
 export type FinishSource = "own" | "room" | "type" | "default";
@@ -561,6 +579,10 @@ export class Editor {
   readonly exporting = new Signal<boolean>(false);
   /** What the export dialog last chose, remembered per browser. */
   readonly exportSettings = new Signal<ExportSettings>(loadExportSettings());
+  /** The Help dialog's tab while it's open: Start, Shortcuts or Privacy (ADR 0014). */
+  readonly help = new Signal<HelpTab | null>(null);
+  /** The first-steps list shows (a per-browser preference). */
+  readonly firstStepsShown = new Signal<boolean>(loadFirstSteps());
 
   private readonly tools: {
     select: SelectTool;
@@ -605,13 +627,34 @@ export class Editor {
   private noticeTimer: ReturnType<typeof setTimeout> | undefined;
   private noticeId = 0;
   private lastStatsAt = 0;
+  /** Something has been exported in this browser: the first-steps list's last step. */
+  private exportedOnce = loadExported();
+  private readonly usageListeners = new Set<(event: UsageEvent) => void>();
+  /** Tools used this session, so `tool.use` is told once each. */
+  private readonly toolsUsed = new Set<ToolId>();
+  /** Steps done when the project was opened (not done here), and steps already told this session. */
+  private stepBaseline = new Set<StepId>();
+  private readonly stepsTold = new Set<StepId>();
+  /** Steps aren't checked while a project is being replaced. */
+  private stepsPaused = true;
+  private readonly startedAt = performance.now();
 
-  /** Creates the editor with its 3D viewport in `sceneHost` and its plan view in `planHost`. */
+  /**
+   * Creates the editor with its 3D viewport in `sceneHost` and its plan view in `planHost`. A failure once the
+   * renderer is running is the project's (it couldn't be shown) and rejects with a {@link ProjectStartError}.
+   */
   static async create(sceneHost: HTMLElement, planHost: HTMLElement): Promise<Editor> {
     const viewport = await Viewport.create(sceneHost, gridColors());
-    const editor = new Editor(viewport, planHost, bestAvailableStorage("house-studio:"), bestAssetStore());
-    await editor.restore();
-    return editor;
+    let editor: Editor | null = null;
+    try {
+      editor = new Editor(viewport, planHost, bestAvailableStorage("house-studio:"), bestAssetStore());
+      await editor.restore();
+      return editor;
+    } catch (error) {
+      if (editor) editor.dispose();
+      else viewport.dispose();
+      throw new ProjectStartError(error);
+    }
   }
 
   private constructor(
@@ -1231,6 +1274,10 @@ export class Editor {
     this.setCursor(this.tool.cursor, true);
     this.setHover(null);
     if (this.lastHover) this.tool.onHover?.(this.lastHover);
+    if (id !== "select" && !this.toolsUsed.has(id)) {
+      this.toolsUsed.add(id);
+      this.track({ name: "tool.use", tool: id });
+    }
     this.refresh();
   }
 
@@ -2454,6 +2501,7 @@ export class Editor {
       if (!(error instanceof ImportError)) console.error("Import failed", error);
       this.showNotice(error instanceof ImportError ? error.message : `Couldn't import ${name}.`, "error");
     };
+    const told = (kind: string, ok: boolean) => this.track({ name: "import", kind, ok });
     try {
       const read = await Promise.all(
         files.map(async (file) => {
@@ -2474,7 +2522,7 @@ export class Editor {
         const { name, bytes, kind } = file;
         if (resources.includes(file)) continue;
         if (kind === "hsproj" && /\.hsproj$/i.test(name)) {
-          if (this.confirmReplace()) await this.openProject({ name, bytes, handle: null });
+          if (this.confirmReplace()) await this.openProject({ name, bytes, handle: null }, "import");
           return;
         }
         if (kind === "dxf") {
@@ -2482,8 +2530,10 @@ export class Editor {
             this.showNotice(`Reading ${name}…`);
             drew = await this.addDrawingUnderlay(readDrawing({ name, bytes }), at);
             last = null;
+            told(kind, true);
           } catch (error) {
             report(error, name);
+            told(kind, false);
           }
           continue;
         }
@@ -2492,8 +2542,10 @@ export class Editor {
             this.showNotice(`Reading ${name}…`);
             const model = await readModel(kind, { name, bytes }, [file, ...resources]);
             modelled = { piece: await this.addModel(model, at), read: model };
+            told(kind, true);
           } catch (error) {
             report(error, name);
+            told(kind, false);
           }
           continue;
         }
@@ -2502,8 +2554,10 @@ export class Editor {
             this.showNotice(`Reading ${name}…`);
             sky = await readSky(kind, { name, bytes });
             await this.setSkyPicture(sky);
+            told(kind, true);
           } catch (error) {
             report(error, name);
+            told(kind, false);
           }
           continue;
         }
@@ -2525,9 +2579,11 @@ export class Editor {
           if (picture) {
             last = await this.addUnderlay(picture, at);
             drew = null;
+            told(kind, true);
           }
         } catch (error) {
           report(error, name);
+          told(kind, false);
         }
       }
     } finally {
@@ -3628,6 +3684,7 @@ export class Editor {
 
   /** Starts a fresh project. Undoable, so nothing is lost by accident. */
   newProject(): void {
+    this.stepsPaused = true;
     this.transact("New project", (tx) => {
       for (const e of this.store.all())
         if (isElement(e) || isRoom(e) || isLevel(e) || isDimension(e) || isUnderlay(e) || isModel(e))
@@ -3642,6 +3699,117 @@ export class Editor {
     this.viewport.frame();
     this.planView.frame();
     this.showNotice("New project started. Undo brings the previous one back.");
+    this.resetSteps();
+    this.track({ name: "project.new" });
+  }
+
+  // ── Onboarding (ADR 0014) ─────────────────────────────────────
+
+  /**
+   * Replaces the project with a sample, as one undo step (like New project): everything else goes and the
+   * sample's entities come in, so undo brings back what was there. True if it opened.
+   */
+  async openSample(id: string): Promise<boolean> {
+    const sample = SAMPLES.find((s) => s.id === id);
+    if (!sample) return false;
+    let entities: HouseEntity[];
+    try {
+      entities = prepareDocument(parseDocument<HouseEntity>(await loadSample(id), HOUSE_SCHEMA).entities);
+    } catch (error) {
+      console.error("Couldn't open the sample", error);
+      this.showNotice(`Couldn't open the ${sample.name} sample.`, "error");
+      return false;
+    }
+    this.finishToolWork();
+    this.tool.cancel?.();
+    this.setTool("select");
+    this.setSelection([], false);
+    this.stepsPaused = true;
+    const ids = new Set(entities.map((e) => e.id));
+    this.transact(`Open the ${sample.name} sample`, (tx) => {
+      for (const e of this.store.all()) if (!ids.has(e.id)) tx.delete(e.id);
+      for (const e of entities) tx.put(e);
+    });
+    this.activeLevel = this.levels()[0]!.id;
+    this.applyLevelView();
+    this.fileHandle = null;
+    // Split already shows the 3D view.
+    if (!(sample.view === "3d" && this.viewMode === "split")) this.setViewMode(sample.view);
+    this.toggleSunlight(sample.sunlight);
+    // The whole house, roof and all, as a first look.
+    if (!this.showAllLevels) this.toggleAllLevels();
+    if (!this.showRoofs) this.toggleRoofs();
+    this.viewport.frame();
+    this.planView.frame();
+    this.resetSteps();
+    this.showNotice(`Opened the ${sample.name} sample. Undo brings back what was there.`);
+    this.track({ name: "sample.open", sample: id });
+    return true;
+  }
+
+  /** Opens the Help dialog on a tab: Start (ways to begin and samples), Shortcuts or Privacy. */
+  openHelp(tab: HelpTab = "start"): void {
+    this.finishToolWork();
+    this.help.set(tab);
+  }
+
+  closeHelp(): void {
+    this.help.set(null);
+  }
+
+  /** Shows or hides the first-steps list, remembering it in the browser. */
+  showFirstSteps(on: boolean): void {
+    this.firstStepsShown.set(on);
+    saveFirstSteps(on);
+  }
+
+  /** The six steps to a first house, ticked from the document as it is. */
+  firstSteps(): FirstStep[] {
+    return firstSteps(this.store.all(), this.exportedOnce);
+  }
+
+  /** Calls `listener` with each usage event (ADR 0014); the app decides whether it goes anywhere. */
+  onUsage(listener: (event: UsageEvent) => void): () => void {
+    this.usageListeners.add(listener);
+    return () => this.usageListeners.delete(listener);
+  }
+
+  /** What a crash report says about the editor: renderer, view, tool, units and how many of each kind. */
+  crashContext(): Record<string, string | number | boolean> {
+    const context: Record<string, string | number | boolean> = {
+      renderer: this.backend,
+      view: this.viewMode,
+      tool: this.tool.id,
+      units: this.units,
+      sunlight: this.sunlight,
+    };
+    for (const e of this.store.all()) context[e.kind] = ((context[e.kind] as number | undefined) ?? 0) + 1;
+    return context;
+  }
+
+  private track(event: UsageEvent): void {
+    for (const listener of this.usageListeners) listener(event);
+  }
+
+  /** Takes the steps the project has now as given, so only steps done from here on are told. */
+  private resetSteps(): void {
+    this.stepBaseline = new Set(
+      this.firstSteps()
+        .filter((s) => s.done)
+        .map((s) => s.id),
+    );
+    this.stepsPaused = false;
+  }
+
+  /** Tells each first step done here for the first time this session, with the minutes it took. */
+  private checkSteps(): void {
+    if (this.stepsPaused) return;
+    for (const step of this.firstSteps()) {
+      if (!step.done || this.stepBaseline.has(step.id) || this.stepsTold.has(step.id)) continue;
+      this.stepsTold.add(step.id);
+      const minutes = Math.round((performance.now() - this.startedAt) / 6000) / 10;
+      this.track({ name: "step", step: step.id, minutes });
+    }
   }
 
   // ── Files ─────────────────────────────────────────────────────
@@ -3720,10 +3888,18 @@ export class Editor {
       const result = await writeSaveTarget(bytes, name, target, type);
       const done = result.status === "saved" ? `Exported ${result.handle.name}` : `Downloaded ${name}`;
       this.showNotice([done, ...warnings].join(". "), warnings.length ? "error" : "info");
+      this.track({ name: "export", format, ok: true });
+      if (!this.exportedOnce) {
+        this.exportedOnce = true;
+        saveExported();
+        this.checkSteps();
+        this.refresh();
+      }
       return true;
     } catch (error) {
       console.error("Export failed", error);
       this.showNotice("Couldn't export the file.", "error");
+      this.track({ name: "export", format, ok: false });
       return false;
     } finally {
       this.exporting.set(false);
@@ -3862,7 +4038,7 @@ export class Editor {
       this.showNotice("Couldn't open the file.", "error");
       return null;
     });
-    if (file) await this.openProject(file);
+    if (file) await this.openProject(file, "file");
   }
 
   /** Whether it's fine to replace the current project: it's empty, or the user says so. */
@@ -3876,7 +4052,10 @@ export class Editor {
   }
 
   /** Replaces the document with a project file's, putting its assets in the store first. */
-  private async openProject(file: { name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null }) {
+  private async openProject(
+    file: { name: string; bytes: Uint8Array; handle: FileSystemFileHandle | null },
+    from: "file" | "import",
+  ) {
     try {
       const { document, assets } = decodeProject(file.bytes);
       for (const bytes of assets.values()) await this.assets.put(bytes);
@@ -3884,6 +4063,7 @@ export class Editor {
       this.tool.cancel?.();
       this.setTool("select");
       this.setSelection([], false);
+      this.stepsPaused = true;
       this.store.load(prepareDocument(document.entities));
       this.activeLevel = this.levels()[0]!.id;
       this.applyLevelView();
@@ -3891,6 +4071,8 @@ export class Editor {
       this.viewport.frame();
       this.planView.frame();
       this.showNotice(`Opened ${file.name}`);
+      this.resetSteps();
+      this.track({ name: "project.open", from });
     } catch (error) {
       console.error("Open failed", error);
       this.showNotice(
@@ -3902,10 +4084,20 @@ export class Editor {
 
   // ── Notices ───────────────────────────────────────────────────
 
-  showNotice(text: string, tone: Notice["tone"] = "info"): void {
+  showNotice(
+    text: string,
+    tone: Notice["tone"] = "info",
+    options: { action?: Notice["action"]; duration?: number } = {},
+  ): void {
     clearTimeout(this.noticeTimer);
-    this.notice.set({ id: ++this.noticeId, text, tone });
-    this.noticeTimer = setTimeout(() => this.notice.set(null), tone === "error" ? 6000 : 3000);
+    this.notice.set({
+      id: ++this.noticeId,
+      text,
+      tone,
+      ...(options.action ? { action: options.action } : {}),
+    });
+    const duration = options.duration ?? (tone === "error" ? 6000 : 3000);
+    this.noticeTimer = setTimeout(() => this.notice.set(null), duration);
   }
 
   // ── Internals ─────────────────────────────────────────────────
@@ -3943,6 +4135,7 @@ export class Editor {
     if (this.elements().length) this.viewport.frame();
     // Fits the restored plan if it's on screen; otherwise it is fitted when it first appears.
     this.planView.frame();
+    this.resetSteps();
   }
 
   private onDocChange(event: ChangeEvent<HouseEntity>): void {
@@ -3970,6 +4163,7 @@ export class Editor {
     if (remaining.length !== this.selection.length) this.setSelection(remaining, false);
     const hover = this.hover.get();
     if (hover && !this.store.has(hover)) this.setHover(null);
+    if (event.source === "commit") this.checkSteps();
     this.refreshPlan();
     this.refresh();
   }
@@ -4197,8 +4391,8 @@ export class Editor {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (isEditable(e.target, e.key)) return;
-    // The export dialog has the keyboard while it's open.
-    if (this.exportDialog.get()) return;
+    // The export and Help dialogs have the keyboard while they're open.
+    if (this.exportDialog.get() || this.help.get()) return;
     this.onModifierChange(e);
     if (this.tool.onKeyDown?.(e)) {
       e.preventDefault();
@@ -4250,6 +4444,7 @@ export class Editor {
       },
       p: () => this.togglePlan(),
       f: () => this.frame(),
+      "?": () => this.openHelp("shortcuts"),
       pageup: () => this.stepLevel(1),
       pagedown: () => this.stepLevel(-1),
       escape: () => this.escape(),

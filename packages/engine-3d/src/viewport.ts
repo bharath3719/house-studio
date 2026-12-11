@@ -103,6 +103,7 @@ export class Viewport {
   private readonly highlights = new Map<string, LineSegments[]>();
   private overlay: Object3D | null = null;
   private readonly statsListeners = new Set<(stats: ViewportStats) => void>();
+  private readonly deviceLostListeners = new Set<(message: string) => void>();
   private readonly viewListeners = new Set<() => void>();
   private readonly raycaster = new Raycaster();
   private readonly ndc = new Vector2();
@@ -156,6 +157,15 @@ export class Viewport {
       maxPointLights: MAX_BATCHED_LAMPS,
       maxSpotLights: MAX_BATCHED_LAMPS,
     });
+
+    // The GPU device (or WebGL context) can be lost: a driver reset, a crash, too much memory. Three logs it and
+    // stops drawing; listeners can tell the person and reload.
+    const onDeviceLost = renderer.onDeviceLost.bind(renderer);
+    renderer.onDeviceLost = (info) => {
+      onDeviceLost(info);
+      const message = `${info.api} device lost: ${info.message}${info.reason ? ` (${info.reason})` : ""}`;
+      for (const listener of this.deviceLostListeners) listener(message);
+    };
 
     renderer.setClearColor(0x000000, 0);
     this.scene.background = options.background ? new Color(options.background) : null;
@@ -598,6 +608,12 @@ export class Viewport {
   onStats(listener: (stats: ViewportStats) => void): () => void {
     this.statsListeners.add(listener);
     return () => this.statsListeners.delete(listener);
+  }
+
+  /** Called with a description when the GPU device or WebGL context is lost; nothing draws after that. */
+  onDeviceLost(listener: (message: string) => void): () => void {
+    this.deviceLostListeners.add(listener);
+    return () => this.deviceLostListeners.delete(listener);
   }
 
   /**

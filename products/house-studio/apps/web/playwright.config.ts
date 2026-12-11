@@ -11,6 +11,16 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${PORT}`,
     trace: "retain-on-failure",
+    // Every test starts as a browser that has seen the Start dialog (ADR 0014); onboarding tests start fresh.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: `http://localhost:${PORT}`,
+          localStorage: [{ name: "house-studio:welcome", value: "seen" }],
+        },
+      ],
+    },
   },
   projects: [
     {
