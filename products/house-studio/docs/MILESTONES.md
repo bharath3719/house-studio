@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-12 (M3 demo run)
+Status: Draft · Last updated: 2026-12-12 (M4 slice 1: Find walls)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -10,7 +10,8 @@ Each milestone ends in a **demo**: something a real user can do end to end. **MV
 | M1        | Done        |
 | M2        | Done        |
 | M3        | Done        |
-| M4 to M6  | Not started |
+| M4        | In progress |
+| M5 to M6  | Not started |
 
 ---
 
@@ -802,7 +803,7 @@ Then it is seen in 3D and exported as a PDF plan, a PNG render, a GLB and an OBJ
 
 **Not verified:** a timed run by a person; a phone photo of a plan (perspective, uneven light) rather than a clean scan; the exported files opened in other apps (the test reads their contents); the WebGL2 fallback, Safari and Firefox.
 
-**Next:** the private beta, then M4.
+**Next:** the private beta, then M4. On 2026-12-12 M4 went first: the beta waits (hosting chosen, Cloudflare Pages, but nothing deployed).
 
 ## M4: Import v2, automatic recognition (the differentiator)
 
@@ -813,6 +814,62 @@ Then it is seen in 3D and exported as a PDF plan, a PNG render, a GLB and an OBJ
 - Import accuracy benchmark in CI
 
 **Demo:** upload a typical residential plan, get a corrected 3D model in under 3 minutes; ≥ 90% of walls right before review.
+
+### Slice 1: Find walls ✔ (2026-12-12)
+
+Design in [ADR 0015](../../../docs/decisions/0015-floor-plan-recognition-in-the-browser.md): recognition runs in the browser by image analysis, with no model and no server, and what it finds is reviewed before anything is made.
+
+- **Recognition** (`editor/recognition.ts`, pure):
+  - Strokes at least a wall thick are kept, by an opening with a disc, from distance transforms.
+  - The drawing's direction comes from their edges. They're read into bands of steady thickness along it and across it.
+  - Bands join across gaps that a door swing or a window's lines explain. Swings are read from a fainter ink map, since they're often drawn light.
+  - Ends carry to the walls they meet. The biggest group of joined walls is the plan, which leaves out a page's perspective, site plan and lettering.
+  - Free ends then run on through drawn doors and windows to the next wall. This finds walls that are nothing but openings, such as an entrance with a window and a door.
+  - Every wall and opening has a confidence; under 0.7 is flagged.
+- **Find walls,** in the Underlay panel of a picture or PDF page, once its scale is set.
+  - It runs in a Web Worker, the app's first: 1 to 2 s for a 3000-pixel scan.
+  - It opens the review in the plan view. Found walls and openings are drawn over the picture: what will be made in the accent colour, what's unsure in the warning colour.
+  - A click leaves a wall or an opening out (dashed) or puts it back.
+  - The panel counts walls kept, doors, windows and what's to check, with Make walls (Enter) and Cancel (Esc).
+- **Make walls** goes through the builder DXF drawings use, now shared, as one undo step:
+  - the wall tool's type, with a variant for each thickness; thicknesses within 15% are settled to one, in 5 mm steps;
+  - walls split where they cross, exteriors facing out, and none made where a wall is already drawn within half a thickness;
+  - doors as single doors, double doors or open passages, with the drawn hinge and swing, and windows as the default window.
+  - A scan turned under 5° gives walls squared to the plan, and the picture turns with them in the same step.
+- **Benchmark in CI** (`apps/web/benchmark/`): the M3 demo's scan, read as the editor reads it, scored against ground truth drawn from it (`e2e/fixtures/usda-plan-7048.truth.json`: 23 walls, 21 doors and windows).
+  - 96% of walls found and 93% wall precision, by length within 65 mm.
+  - 21 of 21 doors and windows found (100%), with 86% precision.
+  - Floors of 90%, 88%, 90% and 80% fail the build.
+- Also: a `recognize` usage event (counts, whether walls were made, seconds), named in the Privacy note and ADR 0014's list; Help's Shortcuts list the review's keys; the test hook reads the review (`review()`).
+
+**Verified:** 685 unit tests and the Playwright suite.
+
+- 17 new unit tests:
+  - synthetic plans: a box with a door, a window and a partition with its door, found closed at its corners with hinges and swings; a drawing turned 2°; a page of hatching and lettering with no walls; a picture's luminance read into ink;
+  - recognition's limits; whether a picture's scale is set; found walls in the plan, mirrored door sides, ink-map scale, squaring a turned scan and leaving one turned 10°; settling thicknesses;
+  - the review: picking walls and openings, leaving them out and putting them back, and how it's drawn;
+  - the benchmark.
+- 1 new Playwright test, on the scan:
+  - Find walls is refused until the width is set;
+  - over 30 walls are found, with at least 9 doors and 14 windows;
+  - a click leaves the longest wall out and puts it back;
+  - Enter makes the walls with the picture turned with them, as one undo step;
+  - Escape drops a second review.
+
+Checked by eye in the built-in browser on WebGPU, dark theme, with the scan imported and scaled from its 28' front:
+
+- The review took 1.3 s in the worker (dev build). It found 41 walls, 18 doors and 17 windows, 12 flagged.
+- The fireplace and the "PLAN" lettering beside the house were flagged; four clicks left them out.
+- Enter made 43 walls, all square, with doors swinging as drawn. The picture turned 0.11° with them, and one undo took it all back.
+
+**Not yet:**
+
+- Diagonal and curved walls aren't found; neither are walls drawn as two thin lines (hollow).
+- No scale from the drawing: Set scale first. No room names, dimension strings, stairs or fixtures (no text reading).
+- Furniture arcs and dashed lines can still read as openings; low walls (a porch's) and closet fronts come out as walls to leave out.
+- Phone photos (perspective, uneven light) aren't corrected first.
+- The benchmark has one plan; more truth files are the next need.
+- No vector reading of PDF pages: a PDF is recognized from its picture.
 
 ## M5: Presentation and documentation
 

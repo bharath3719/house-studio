@@ -186,6 +186,9 @@ catalogs:
     '@eslint/js':
       specifier: ^10.0.1
       version: 10.0.1
+    '@napi-rs/canvas':
+      specifier: 1.2.1
+      version: 1.2.1
     '@playwright/test':
       specifier: ^1.65.2
       version: 1.65.2
@@ -389,6 +392,9 @@ importers:
         specifier: 'catalog:'
         version: 0.187.0
     devDependencies:
+      '@napi-rs/canvas':
+        specifier: 'catalog:'
+        version: 1.2.1
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.65.2
@@ -1820,7 +1826,6 @@ snapshots:
       '@napi-rs/canvas-linux-x64-musl': 1.2.1
       '@napi-rs/canvas-win32-arm64-msvc': 1.2.1
       '@napi-rs/canvas-win32-x64-msvc': 1.2.1
-    optional: true
 
   '@oxc-project/types@0.160.0': {}
 

@@ -84,6 +84,7 @@ import {
 import { snapDimension, type DimensionSnap } from "./dimensionSnap";
 import { createUnitBlockGeometry } from "./sceneSync";
 import type { DimOverlay } from "./overlay";
+import { reviewItemAt, reviewShapes, type ReviewItem } from "./planRecognition";
 import type { SnapResult } from "./snapping";
 
 export type ToolId =
@@ -97,7 +98,8 @@ export type ToolId =
   | "stair"
   | "paint"
   | "furniture"
-  | "underlay";
+  | "underlay"
+  | "review";
 
 export interface ToolPointer {
   clientX: number;
@@ -2184,5 +2186,90 @@ export class UnderlayTool implements Tool {
             ? { from, to, typed: null, invalid: false }
             : null,
     });
+  }
+}
+
+/** How near a found wall (px past its faces) a click picks it in the review. */
+const REVIEW_PICK_PX = 6;
+
+/**
+ * Find walls' review (ADR 0015): what was found in a picture is drawn over it in the plan, and a click on a
+ * wall or an opening leaves it out or puts it back. Enter makes the walls; Escape, or leaving the tool,
+ * drops them. The review itself is the editor's (`editor.review`); this tool only takes the clicks.
+ */
+export class ReviewTool implements Tool {
+  readonly id = "review";
+  readonly cursor = "pointer";
+  private hover: ReviewItem | null = null;
+
+  constructor(private readonly editor: Editor) {}
+
+  get hint(): ToolHint {
+    if (this.editor.review.get()?.status !== "ready")
+      return { step: "Finding walls…", keys: [["Esc", "Cancel"]] };
+    return {
+      step: "Click to leave out or put back",
+      keys: [
+        ["Enter", "Make walls"],
+        ["Esc", "Cancel"],
+      ],
+    };
+  }
+
+  activate(): void {
+    this.hover = null;
+    this.update();
+  }
+
+  deactivate(): void {
+    this.hover = null;
+    this.editor.dropReview();
+    this.editor.overlay.set(null);
+  }
+
+  onHover(p: ToolPointer | null): void {
+    const hover = p ? this.itemAt(p) : null;
+    if (hover?.wall === this.hover?.wall && hover?.opening === this.hover?.opening) return;
+    this.hover = hover;
+    this.editor.setCursor(hover ? "pointer" : "default");
+    this.update();
+  }
+
+  onClick(p: ToolPointer): void {
+    const item = this.itemAt(p);
+    if (item) this.editor.toggleReviewed(item);
+  }
+
+  onKeyDown(e: KeyboardEvent): boolean {
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.key === "Enter") {
+      this.editor.makeReviewedWalls();
+      return true;
+    }
+    // Never let Backspace or Delete fall through to deleting the selection: that's the picture.
+    return e.key === "Backspace" || e.key === "Delete";
+  }
+
+  cancel(): boolean {
+    this.editor.cancelReview();
+    return true;
+  }
+
+  /** Draws the review again: the editor calls this when it changes. */
+  update(): void {
+    const review = this.editor.review.get();
+    this.editor.overlay.set(
+      review ? { marker: null, guides: [], segment: null, found: reviewShapes(review, this.hover) } : null,
+    );
+  }
+
+  private itemAt(p: ToolPointer): ReviewItem | null {
+    const review = this.editor.review.get();
+    if (review?.status !== "ready") return null;
+    const ground = this.editor.groundAt(p.clientX, p.clientY, this.editor.elevation);
+    if (!ground) return null;
+    const at: Vec2 = [ground[0], ground[1]];
+    const slack = REVIEW_PICK_PX * this.editor.mmPerPixelAt(at, this.editor.elevation);
+    return reviewItemAt(review.walls, at, Number.isFinite(slack) ? slack : 0);
   }
 }

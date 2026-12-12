@@ -1,0 +1,1202 @@
+import {
+  add,
+  closestPointOnSegment,
+  cross,
+  distance,
+  dot,
+  intersectLines,
+  perp,
+  scale,
+  sub,
+  type Vec2,
+} from "@keystone/geometry";
+import { inkMap, type InkMap } from "./trace";
+
+/**
+ * Floor-plan recognition from a picture (M4, ADR 0015): the walls drawn in an ink map, with the doors and
+ * windows in their gaps, found without machine learning.
+ *
+ * 1. Strokes at least a wall thick are kept (a morphological opening by a disc, from distance transforms),
+ *    so lines, text, furniture and hatching drop out.
+ * 2. The drawing's main direction is found from the edges of what's left, and the picture is read along it
+ *    and across it. A pixel is part of a wall running along a direction when the ink runs on through it that
+ *    way much further than it runs across.
+ * 3. Those pixels are followed column by column into bands of steady thickness: a wall's centreline is
+ *    fitted to their middles and its thickness is their median width.
+ * 4. Bands on one line are joined across the gaps a door or a window leaves, when the full ink map shows one
+ *    there: a quarter circle swung from a jamb (read from a fainter ink map, since swings are often drawn
+ *    light), or lines along the wall across the gap. Wall ends are carried to the centreline of the wall
+ *    they meet, so corners and T junctions close.
+ * 5. Walls joined to each other make up the plan; the biggest group and what stands near it is kept, so a
+ *    page with a perspective, a site plan and a title block still gives just the house. Free ends of its
+ *    walls then run on through clearly drawn doors and windows to the next wall, which finds walls that are
+ *    nothing but openings (an entrance with a window and a door).
+ *
+ * Every wall and opening comes with a confidence from 0 to 1, for the review. Pure and framework-free;
+ * coordinates are ink-map pixels, x right and y down.
+ */
+
+export interface RecognitionOptions {
+  /** Thinnest and thickest wall, px. Ink thinner than this is a line. */
+  readonly minThickness: number;
+  readonly maxThickness: number;
+  /** Narrowest and widest door or window, px. */
+  readonly minOpening: number;
+  readonly maxOpening: number;
+  /** Widest door leaf, px: a single door is at most this wide, a double door or a passage twice it. */
+  readonly maxLeaf: number;
+}
+
+export interface RecognizedOpening {
+  /** A passage is a gap in a wall with no door or window drawn in it. */
+  readonly category: "door" | "window" | "passage";
+  /** Its centre, px along the wall from its start, and its width. */
+  readonly offset: number;
+  readonly width: number;
+  /** A door with a leaf hung from each jamb. */
+  readonly double: boolean;
+  /** The jamb a single door hangs from. */
+  readonly hinge: "start" | "end";
+  /**
+   * The face it opens towards, looking from start to end in the ink map. "left" is towards `perp` of the
+   * wall's direction, which with the map's y pointing down is to the right on screen.
+   */
+  readonly side: "left" | "right";
+  readonly confidence: number;
+}
+
+export interface RecognizedWall {
+  /** Its centreline, px. */
+  readonly start: Vec2;
+  readonly end: Vec2;
+  readonly thickness: number;
+  readonly openings: readonly RecognizedOpening[];
+  /** 0 to 1: how sure the reading is. Below {@link UNSURE} it's shown for review. */
+  readonly confidence: number;
+}
+
+export interface Recognition {
+  readonly walls: readonly RecognizedWall[];
+  /** The drawing's main direction, radians from the map's x axis, −π/4 to π/4: how far it's askew. */
+  readonly angle: number;
+  /** Where the plan is in the map: the box around the walls kept. */
+  readonly bounds: readonly [Vec2, Vec2] | null;
+}
+
+/** The narrowest door leaf, as a share of the widest. */
+const MIN_LEAF = 0.45;
+
+/** Walls and openings less sure than this are flagged for review. */
+export const UNSURE = 0.7;
+
+/** A wall band is at least this many times longer than it is thick. */
+const ELONGATION = 3;
+/** Collinear pieces this close end to end are one wall, px. */
+const JOIN_GAP = 2;
+/** Walls meeting at less than this angle don't join. */
+const MIN_JOIN_SIN = Math.sin((20 * Math.PI) / 180);
+/** Parallel walls closer than this many thicknesses are crowded together, like hatching. */
+const CROWDED = 3;
+/** Bands within this angle of each other are parallel. */
+const PARALLEL_SIN = Math.sin((2 * Math.PI) / 180);
+
+// ── Distance transforms and the thick-ink mask ───────────────
+
+const FAR = 1e20;
+
+/** The lower envelope of parabolas (Felzenszwalb and Huttenlocher): squared distances along one line. */
+function envelope(f: Float64Array, n: number, d: Float64Array, v: Int32Array, z: Float64Array): void {
+  let k = 0;
+  v[0] = 0;
+  z[0] = -FAR;
+  z[1] = FAR;
+  for (let q = 1; q < n; q++) {
+    let s = (f[q]! + q * q - (f[v[k]!]! + v[k]! * v[k]!)) / (2 * q - 2 * v[k]!);
+    while (s <= z[k]!) {
+      k--;
+      s = (f[q]! + q * q - (f[v[k]!]! + v[k]! * v[k]!)) / (2 * q - 2 * v[k]!);
+    }
+    k++;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = FAR;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1]! < q) k++;
+    d[q] = (q - v[k]!) * (q - v[k]!) + f[v[k]!]!;
+  }
+}
+
+/** Squared distance from each pixel's centre to the nearest pixel where `feature` is set (exact, linear time). */
+export function squaredDistance(feature: Uint8Array, width: number, height: number): Float32Array {
+  const out = new Float32Array(width * height);
+  const n = Math.max(width, height);
+  const f = new Float64Array(n);
+  const d = new Float64Array(n);
+  const v = new Int32Array(n);
+  const z = new Float64Array(n + 1);
+  for (let x = 0; x < width; x++) {
+    for (let y = 0; y < height; y++) f[y] = feature[y * width + x] ? 0 : FAR;
+    envelope(f, height, d, v, z);
+    for (let y = 0; y < height; y++) out[y * width + x] = d[y]!;
+  }
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) f[x] = out[row + x]!;
+    envelope(f, width, d, v, z);
+    for (let x = 0; x < width; x++) out[row + x] = d[x]!;
+  }
+  return out;
+}
+
+/**
+ * The ink in strokes at least `minThickness` px thick, at their full width (an opening by a disc): pixels
+ * at least half that from paper, grown back by as much. Lines, text and hatching thinner than that go.
+ */
+export function thickInk(map: InkMap, minThickness: number): Uint8Array {
+  const { width, height, ink } = map;
+  const paper = new Uint8Array(ink.length);
+  for (let i = 0; i < ink.length; i++) paper[i] = ink[i] ? 0 : 1;
+  const toPaper = squaredDistance(paper, width, height);
+  // A band T px across has pixels ceil(T / 2) from paper at its middle.
+  const r = Math.max(1, Math.ceil(Math.round(minThickness) / 2));
+  const core = new Uint8Array(ink.length);
+  for (let i = 0; i < ink.length; i++) core[i] = ink[i] && toPaper[i]! >= r * r ? 1 : 0;
+  const toCore = squaredDistance(core, width, height);
+  const reach = (r - 0.5) * (r - 0.5);
+  const out = new Uint8Array(ink.length);
+  for (let i = 0; i < ink.length; i++) out[i] = ink[i] && toCore[i]! <= reach ? 1 : 0;
+  return out;
+}
+
+// ── The drawing's direction ─────────────────────────────────
+
+/**
+ * The direction most of a mask's edges run in, folded into a quarter turn (−π/4 to π/4), so a plan's walls
+ * and the walls across them agree. From the mask's gradients, to about half a degree.
+ */
+export function mainDirection(mask: Uint8Array, width: number, height: number): number {
+  const BINS = 180; // half a degree each over a quarter turn
+  const hist = new Float64Array(BINS);
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      // Only along edges.
+      if (
+        mask[i] === mask[i + 1] &&
+        mask[i] === mask[i + width] &&
+        mask[i] === mask[i - 1] &&
+        mask[i] === mask[i - width]
+      )
+        continue;
+      const gx =
+        mask[i - width + 1]! +
+        2 * mask[i + 1]! +
+        mask[i + width + 1]! -
+        mask[i - width - 1]! -
+        2 * mask[i - 1]! -
+        mask[i + width - 1]!;
+      const gy =
+        mask[i + width - 1]! +
+        2 * mask[i + width]! +
+        mask[i + width + 1]! -
+        mask[i - width - 1]! -
+        2 * mask[i - width]! -
+        mask[i - width + 1]!;
+      const m = Math.hypot(gx, gy);
+      if (!m) continue;
+      let a = Math.atan2(gy, gx) % (Math.PI / 2);
+      if (a < 0) a += Math.PI / 2;
+      hist[Math.min(BINS - 1, Math.floor((a / (Math.PI / 2)) * BINS))]! += m;
+    }
+  }
+  // Smoothed over ±2°, round the quarter turn.
+  let best = 0;
+  let bestValue = -1;
+  for (let b = 0; b < BINS; b++) {
+    let s = 0;
+    for (let k = -4; k <= 4; k++) s += hist[(b + k + BINS) % BINS]! * (5 - Math.abs(k));
+    if (s > bestValue) {
+      bestValue = s;
+      best = b;
+    }
+  }
+  let angle = ((best + 0.5) / BINS) * (Math.PI / 2);
+  if (angle > Math.PI / 4) angle -= Math.PI / 2;
+  return angle;
+}
+
+// ── Bands along a direction ─────────────────────────────────
+
+/** A grid laid over the map along a direction: cell (i, j) reads the point `origin + u (i + ½) + v (j + ½)`. */
+interface Frame {
+  readonly u: Vec2;
+  readonly v: Vec2;
+  readonly origin: Vec2;
+  readonly cols: number;
+  readonly rows: number;
+}
+
+function frameAlong(angle: number, width: number, height: number): Frame {
+  const u: Vec2 = [Math.cos(angle), Math.sin(angle)];
+  const v = perp(u);
+  let s0 = Infinity;
+  let s1 = -Infinity;
+  let t0 = Infinity;
+  let t1 = -Infinity;
+  for (const c of [
+    [0, 0],
+    [width, 0],
+    [0, height],
+    [width, height],
+  ] as Vec2[]) {
+    s0 = Math.min(s0, dot(c, u));
+    s1 = Math.max(s1, dot(c, u));
+    t0 = Math.min(t0, dot(c, v));
+    t1 = Math.max(t1, dot(c, v));
+  }
+  return {
+    u,
+    v,
+    origin: add(scale(u, s0), scale(v, t0)),
+    cols: Math.ceil(s1 - s0),
+    rows: Math.ceil(t1 - t0),
+  };
+}
+
+const framePoint = (f: Frame, i: number, j: number): Vec2 => [
+  f.origin[0] + f.u[0] * (i + 0.5) + f.v[0] * (j + 0.5),
+  f.origin[1] + f.u[1] * (i + 0.5) + f.v[1] * (j + 0.5),
+];
+
+/** The mask read into a frame's grid, nearest pixel. */
+function resample(mask: Uint8Array, width: number, height: number, f: Frame): Uint8Array {
+  const out = new Uint8Array(f.cols * f.rows);
+  for (let j = 0; j < f.rows; j++) {
+    const [bx, by] = framePoint(f, 0, j);
+    for (let i = 0; i < f.cols; i++) {
+      const x = Math.floor(bx + f.u[0] * i);
+      const y = Math.floor(by + f.u[1] * i);
+      if (x >= 0 && y >= 0 && x < width && y < height && mask[y * width + x]) out[j * f.cols + i] = 1;
+    }
+  }
+  return out;
+}
+
+/** A straight band of thick ink: its centreline (ends at its outer edges) and thickness, px. */
+export interface Band {
+  readonly start: Vec2;
+  readonly end: Vec2;
+  readonly thickness: number;
+  /** How steady its thickness is: the share of its columns within a quarter of the median. */
+  readonly steady: number;
+  /**
+   * How far its middles lean from the frame's direction, radians (a least-squares fit). Bands run along the
+   * frame; this only measures the drawing's direction.
+   */
+  readonly lean: number;
+}
+
+interface Slice {
+  readonly i: number;
+  readonly j0: number;
+  readonly j1: number;
+}
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((x, y) => x - y);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * The bands of a mask running along `angle`. In the frame's grid, a cell is along the direction when the
+ * ink runs on through it along the grid's rows at least {@link ELONGATION} times as far as across, or when
+ * both runs are longer than a wall is thick (where walls cross). Columns of such cells are chained into
+ * bands, split where the thickness or the middle jumps.
+ */
+export function bandsAlong(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  angle: number,
+  options: Pick<RecognitionOptions, "minThickness" | "maxThickness">,
+): Band[] {
+  const f = frameAlong(angle, width, height);
+  const { cols, rows } = f;
+  const grid = resample(mask, width, height, f);
+  const along = new Uint16Array(grid.length);
+  const across = new Uint16Array(grid.length);
+  for (let j = 0; j < rows; j++) {
+    const row = j * cols;
+    for (let i = 0; i < cols;) {
+      if (!grid[row + i]) {
+        i++;
+        continue;
+      }
+      let e = i;
+      while (e < cols && grid[row + e]) e++;
+      along.fill(Math.min(65535, e - i), row + i, row + e);
+      i = e;
+    }
+  }
+  for (let i = 0; i < cols; i++) {
+    for (let j = 0; j < rows;) {
+      if (!grid[j * cols + i]) {
+        j++;
+        continue;
+      }
+      let e = j;
+      while (e < rows && grid[e * cols + i]) e++;
+      for (let k = j; k < e; k++) across[k * cols + i] = Math.min(65535, e - j);
+      j = e;
+    }
+  }
+  const wide = options.maxThickness * 1.25 + 2;
+  const keep = new Uint8Array(grid.length);
+  for (let k = 0; k < grid.length; k++) {
+    if (!grid[k]) continue;
+    const a = along[k]!;
+    const c = across[k]!;
+    if ((c <= wide && a > c) || (c > wide && a > wide)) keep[k] = 1;
+  }
+
+  // Columns of kept cells, chained to the run in the next column they overlap most.
+  const chains: Slice[][] = [];
+  let open: { slice: Slice; chain: Slice[] }[] = [];
+  for (let i = 0; i < cols; i++) {
+    const here: Slice[] = [];
+    for (let j = 0; j < rows;) {
+      if (!keep[j * cols + i]) {
+        j++;
+        continue;
+      }
+      let e = j;
+      while (e < rows && keep[e * cols + i]) e++;
+      here.push({ i, j0: j, j1: e - 1 });
+      j = e;
+    }
+    const next: { slice: Slice; chain: Slice[] }[] = [];
+    const taken = new Set<Slice[]>();
+    for (const slice of here) {
+      let best: { chain: Slice[]; overlap: number } | null = null;
+      for (const o of open) {
+        const overlap = Math.min(o.slice.j1, slice.j1) - Math.max(o.slice.j0, slice.j0) + 1;
+        if (overlap > 0 && !taken.has(o.chain) && (!best || overlap > best.overlap))
+          best = { chain: o.chain, overlap };
+      }
+      const chain = best ? best.chain : [];
+      if (!best) chains.push(chain);
+      taken.add(chain);
+      chain.push(slice);
+      next.push({ slice, chain });
+    }
+    open = next;
+  }
+
+  const bands: Band[] = [];
+  const { minThickness, maxThickness } = options;
+  for (const chain of chains) {
+    for (const piece of steadyPieces(chain, minThickness, maxThickness)) {
+      const widths = piece.map((s) => s.j1 - s.j0 + 1);
+      const thickness = median(widths);
+      const length = piece[piece.length - 1]!.i - piece[0]!.i + 1;
+      if (thickness < minThickness || thickness > maxThickness) continue;
+      if (length < Math.max(thickness, 2 * minThickness)) continue;
+      const tol = Math.max(1.5, 0.25 * thickness);
+      const clean = piece.filter((s) => Math.abs(s.j1 - s.j0 + 1 - thickness) <= tol);
+      // Every band runs exactly along the frame, whose direction is the drawing's, measured over all its
+      // walls: a band's own columns are too few to give a better one, and a band a degree off would carry
+      // its line across the plan. Its middle is the median of its clean columns'.
+      const middle = median((clean.length ? clean : piece).map((s) => (s.j0 + s.j1) / 2));
+      let n = 0;
+      let si = 0;
+      let sc = 0;
+      let sii = 0;
+      let sic = 0;
+      for (const s of clean) {
+        const c = (s.j0 + s.j1) / 2;
+        n++;
+        si += s.i;
+        sc += c;
+        sii += s.i * s.i;
+        sic += s.i * c;
+      }
+      const denom = n * sii - si * si;
+      const lean = n > 2 && denom > 0 ? Math.atan((n * sic - si * sc) / denom) : 0;
+      const i0 = piece[0]!.i - 0.5;
+      const i1 = piece[piece.length - 1]!.i + 0.5;
+      bands.push({
+        start: framePoint(f, i0, middle),
+        end: framePoint(f, i1, middle),
+        thickness,
+        steady: clean.length / piece.length,
+        lean,
+      });
+    }
+  }
+  return bands;
+}
+
+/**
+ * A chain of column slices split into pieces of steady thickness and middle: at columns too thick or too
+ * thin to be a wall, and where the thickness or the middle moves for good (three columns in a row).
+ */
+function steadyPieces(chain: readonly Slice[], minThickness: number, maxThickness: number): Slice[][] {
+  const pieces: Slice[][] = [];
+  let piece: Slice[] = [];
+  const flush = () => {
+    if (piece.length) pieces.push(piece);
+    piece = [];
+  };
+  const fits = (s: Slice) => {
+    const w = s.j1 - s.j0 + 1;
+    return w >= minThickness * 0.7 && w <= maxThickness * 1.25 + 2;
+  };
+  const WINDOW = 21;
+  for (let k = 0; k < chain.length; k++) {
+    const s = chain[k]!;
+    if (!fits(s) || (piece.length && s.i !== piece[piece.length - 1]!.i + 1)) {
+      flush();
+      if (!fits(s)) continue;
+    }
+    if (piece.length >= 3) {
+      const recent = piece.slice(-WINDOW);
+      const w = median(recent.map((p) => p.j1 - p.j0 + 1));
+      const c = median(recent.map((p) => (p.j0 + p.j1) / 2));
+      const off = (p: Slice) =>
+        Math.abs(p.j1 - p.j0 + 1 - w) > Math.max(2, 0.25 * w) ||
+        Math.abs((p.j0 + p.j1) / 2 - c) > Math.max(1.5, 0.25 * w);
+      if (off(s)) {
+        const ahead = chain.slice(k, k + 3);
+        if (ahead.length === 3 && ahead.every((p, n) => p.i === s.i + n && fits(p) && off(p))) flush();
+        else continue; // a blip: a mark touching the wall, or a pixel of noise
+      }
+    }
+    piece.push(s);
+  }
+  flush();
+  return pieces;
+}
+
+// ── Openings: what the full ink map shows in a gap ──────────
+
+const inkAt = (map: InkMap, p: Vec2): boolean => {
+  const x = Math.floor(p[0]);
+  const y = Math.floor(p[1]);
+  return x >= 0 && y >= 0 && x < map.width && y < map.height && map.ink[y * map.width + x] === 1;
+};
+
+/** Ink within a pixel of a point. */
+const inkNear = (map: InkMap, p: Vec2): boolean =>
+  inkAt(map, p) ||
+  inkAt(map, [p[0] + 1, p[1]]) ||
+  inkAt(map, [p[0] - 1, p[1]]) ||
+  inkAt(map, [p[0], p[1] + 1]) ||
+  inkAt(map, [p[0], p[1] - 1]);
+
+/** Angles a swing is sampled at, from closed towards open, avoiding the wall's own faces and the leaf. */
+const SWING_STEPS = 24;
+
+/**
+ * How well a quarter circle about `hinge`, from `closed` (a unit vector along the wall) to `open` (across
+ * it), with a radius near `radius`, is drawn: the share of sampled angles with ink at one common radius.
+ */
+function swingScore(map: InkMap, hinge: Vec2, closed: Vec2, open: Vec2, radius: number): number {
+  const lo = radius * 0.8;
+  const hi = radius * 1.12;
+  const hits: number[][] = [];
+  for (let k = 0; k < SWING_STEPS; k++) {
+    const phi = ((10 + (75 * k) / (SWING_STEPS - 1)) * Math.PI) / 180;
+    const ray = add(scale(closed, Math.cos(phi)), scale(open, Math.sin(phi)));
+    const found: number[] = [];
+    for (let r = lo; r <= hi; r += 0.5) if (inkAt(map, add(hinge, scale(ray, r)))) found.push(r);
+    hits.push(found);
+  }
+  // Swings are drawn by hand as often as with compasses. A swing is one unbroken curve: the score is its
+  // longest run of angles at one radius, bridging single misses (a faint stretch, a crossing line), so
+  // scattered ink that happens to lie at the radius doesn't add up to one.
+  const tol = 1.5 + 0.04 * radius;
+  let best = 0;
+  for (let r = lo; r <= hi; r += 0.5) {
+    let run = 0;
+    let misses = 0;
+    for (const found of hits) {
+      if (found.some((h) => Math.abs(h - r) <= tol)) {
+        run += 1 + misses;
+        misses = 0;
+        best = Math.max(best, run);
+      } else if (++misses > 1) {
+        run = 0;
+        misses = 0;
+      }
+    }
+  }
+  return best / SWING_STEPS;
+}
+
+/** The share of a door leaf drawn open: a line from `hinge` along `open` most of `radius` long. */
+function leafScore(map: InkMap, hinge: Vec2, open: Vec2, radius: number): number {
+  let count = 0;
+  const steps = 16;
+  for (let k = 0; k < steps; k++)
+    if (inkNear(map, add(hinge, scale(open, radius * (0.15 + (0.75 * k) / (steps - 1)))))) count++;
+  return count / steps;
+}
+
+/**
+ * How well a door is drawn hung from a jamb (on the wall's line): its swing, with its leaf or a swing clear
+ * enough on its own. The hinge is drawn on the face the door opens towards, or on the wall's middle, and
+ * often a little along it; each is tried.
+ */
+function doorScore(
+  map: InkMap,
+  jamb: Vec2,
+  closed: Vec2,
+  open: Vec2,
+  radius: number,
+  thickness: number,
+): number {
+  let best = 0;
+  for (const across of [thickness / 2, 0])
+    for (const along of [0, thickness / 2, -thickness / 2]) {
+      const hinge = add(jamb, add(scale(open, across), scale(closed, along)));
+      const swing = swingScore(map, hinge, closed, open, radius);
+      if (swing > best && (swing >= 0.75 || leafScore(map, hinge, open, radius) >= 0.5)) best = swing;
+    }
+  return best;
+}
+
+/** A gap in a wall: the wall's line (a point on it and its direction), its thickness, and the gap along it. */
+interface GapAt {
+  readonly origin: Vec2;
+  readonly dir: Vec2;
+  readonly thickness: number;
+  readonly a: number;
+  readonly b: number;
+  /** How long the wall runs solid either side of the gap, px: a passage needs real walls both sides. */
+  readonly sides: readonly [number, number];
+  /**
+   * Only what's clearly drawn: a door's swing, or a window's two lines. For a wall that's nothing but
+   * openings, found from the walls either end of it.
+   */
+  readonly strict?: boolean;
+}
+
+/**
+ * What a gap in a wall holds, from the full ink map: a door (a quarter circle swung from a jamb), a window
+ * (a line along the wall across the gap), or, if it's no wider than a door and has a real length of wall
+ * either side, a passage with nothing drawn in it. Null where the gap holds none of them.
+ */
+export function openingIn(
+  map: InkMap,
+  gap: GapAt,
+  options: Pick<RecognitionOptions, "minOpening" | "maxOpening" | "maxLeaf">,
+  faint: InkMap = map,
+): Omit<RecognizedOpening, "offset" | "width"> | null {
+  const { origin, dir, thickness, a, b } = gap;
+  const w = b - a;
+  if (w < options.minOpening || w > options.maxOpening) return null;
+  const n = perp(dir);
+  const on = (s: number, o = 0): Vec2 => add(origin, add(scale(dir, s), scale(n, o)));
+  // Doors: a quarter circle about a jamb on the face it opens towards, as wide as the gap, or two of half
+  // that for a double door.
+  let door: { score: number; double: boolean; hinge: "start" | "end"; side: "left" | "right" } | null = null;
+  for (const side of [1, -1] as const) {
+    const open = scale(n, side);
+    for (const hinge of ["start", "end"] as const) {
+      if (w > options.maxLeaf * 1.1 || w < options.maxLeaf * MIN_LEAF) break;
+      const s = hinge === "start" ? a : b;
+      const closed = scale(dir, hinge === "start" ? 1 : -1);
+      const score = doorScore(faint, on(s), closed, open, w, thickness);
+      if (!door || score > door.score)
+        door = { score, double: false, hinge, side: side > 0 ? "left" : "right" };
+    }
+    // A pair's leaves are narrower than the widest single door.
+    if (w > options.maxLeaf * 1.8) continue;
+    const left = doorScore(faint, on(a), dir, open, w / 2, thickness);
+    const right = doorScore(faint, on(b), scale(dir, -1), open, w / 2, thickness);
+    // Both leaves drawn, though one may be half hidden by a dimension line or a label.
+    const pair = Math.min(left, right) >= 0.4 ? (left + right) / 2 : 0;
+    if (pair >= 0.6 && (!door || pair >= door.score - 0.05))
+      door = { score: pair, double: true, hinge: "start", side: side > 0 ? "left" : "right" };
+  }
+  // Windows: lines along the wall, within its thickness, across the gap. Two of them (a frame, glazing),
+  // or one unbroken: a dashed line marks a change of floor or an open side, not a window.
+  const lines = linesAcross(map, on, a, b, thickness);
+  const twoLines = lines.filter((l) => l.share >= 0.75).length >= 2;
+  const solidLine = lines.some((l) => l.share >= 0.9 && l.breaks <= 2);
+  // A door's gap is clear: a window's lines in it win over a swing nearby, unless the swing is plain (a
+  // casement window drawn with its swing is still a window).
+  if (door && door.score >= 0.55 && !(twoLines && door.score < 0.8)) {
+    const { score, ...rest } = door;
+    return { category: "door", ...rest, confidence: Math.min(1, 0.4 + score * 0.6) };
+  }
+  if (twoLines || (solidLine && !gap.strict))
+    return {
+      category: "window",
+      double: false,
+      hinge: "start",
+      side: "left",
+      confidence: twoLines ? 0.9 : 0.7,
+    };
+  if (!gap.strict && w <= options.maxLeaf * 1.1 && Math.min(...gap.sides) >= ELONGATION * thickness)
+    return { category: "passage", double: false, hinge: "start", side: "left", confidence: 0.5 };
+  return null;
+}
+
+/**
+ * Lines of ink along a gap from `a` to `b`, within a wall's thickness of its line: each with the share of
+ * the gap it covers and how often it breaks (stretches of two or more pixels of paper).
+ */
+function linesAcross(
+  map: InkMap,
+  on: (s: number, o?: number) => Vec2,
+  a: number,
+  b: number,
+  thickness: number,
+): { share: number; breaks: number }[] {
+  const w = b - a;
+  const steps = Math.max(2, Math.floor(w - 4));
+  const profile: { o: number; share: number; breaks: number }[] = [];
+  for (let o = -thickness / 2 - 1.5; o <= thickness / 2 + 1.5; o += 0.5) {
+    let count = 0;
+    let breaks = 0;
+    let paper = 0;
+    for (let k = 0; k <= steps; k++) {
+      if (inkAt(map, on(a + 2 + ((w - 4) * k) / steps, o))) {
+        count++;
+        if (paper >= 2) breaks++;
+        paper = 0;
+      } else paper++;
+    }
+    profile.push({ o, share: count / (steps + 1), breaks });
+  }
+  // A line is a run of offsets that cover over half the gap; it's as good as its best offset.
+  const lines: { share: number; breaks: number }[] = [];
+  let run: { share: number; breaks: number } | null = null;
+  for (const p of profile) {
+    if (p.share >= 0.5) {
+      if (!run || p.share > run.share) run = { share: p.share, breaks: p.breaks };
+    } else if (run) {
+      lines.push(run);
+      run = null;
+    }
+  }
+  if (run) lines.push(run);
+  return lines;
+}
+
+// ── Walls from bands ────────────────────────────────────────
+
+interface Piece {
+  /** Unit direction and a point on its centreline. */
+  readonly dir: Vec2;
+  readonly origin: Vec2;
+  /** Offset across, and where it runs along, in a frame shared by its line. */
+  readonly thickness: number;
+  u0: number;
+  u1: number;
+  readonly openings: (Omit<RecognizedOpening, "offset" | "width"> & { a: number; b: number })[];
+  steady: number;
+  /** Pieces on one line share this. */
+  readonly line: number;
+}
+
+/**
+ * The parts of a gap from `a` to `b` along a line (`at` gives a point along it and across it) between
+ * solid bits of thick ink across most of a band `thickness` wide: a mullion, a jamb's nib too short to be
+ * a band, a corner. Parts narrower than an opening count as solid.
+ */
+function gapParts(
+  map: InkMap,
+  mask: Uint8Array,
+  at: (s: number, o?: number) => Vec2,
+  a: number,
+  b: number,
+  thickness: number,
+  minOpening: number,
+): [number, number][] {
+  const solidAt = (p: Vec2): boolean => {
+    const x = Math.floor(p[0]);
+    const y = Math.floor(p[1]);
+    return x >= 0 && y >= 0 && x < map.width && y < map.height && mask[y * map.width + x] === 1;
+  };
+  const solids: [number, number][] = [];
+  let from: number | null = null;
+  for (let s = a + 0.5; s < b; s += 1) {
+    const solid = solidAt(at(s)) && solidAt(at(s, thickness * 0.3)) && solidAt(at(s, -thickness * 0.3));
+    if (solid && from === null) from = s - 0.5;
+    if (!solid && from !== null) {
+      if (s - 0.5 - from >= 2) solids.push([from, s - 0.5]);
+      from = null;
+    }
+  }
+  if (from !== null && b - from >= 2) solids.push([from, b]);
+  let edge = a;
+  const parts: [number, number][] = [];
+  for (const [s0, s1] of [...solids, [b, b] as [number, number]]) {
+    if (s0 - edge >= minOpening) parts.push([edge, s0]);
+    edge = s1;
+  }
+  return parts;
+}
+
+/**
+ * Bands on one line joined into walls: across a pixel or two of nothing, and across doors, windows and
+ * passages. A gap is first split at bits of thick ink along the line (a mullion, a jamb's nib too short to
+ * be a band), and each part is read on its own; a part that holds nothing readable ends the wall there.
+ * Walls shorter than {@link ELONGATION} times their thickness are dropped: short bands count only as parts
+ * of a longer wall.
+ */
+function joinAlong(
+  map: InkMap,
+  faint: InkMap,
+  mask: Uint8Array,
+  bands: readonly Band[],
+  options: RecognitionOptions,
+): Piece[] {
+  const items = bands.map((b) => {
+    const length = distance(b.start, b.end);
+    const dir: Vec2 = [(b.end[0] - b.start[0]) / length, (b.end[1] - b.start[1]) / length];
+    return { band: b, dir, length };
+  });
+  const used = new Set<number>();
+  const pieces: Piece[] = [];
+  let lines = 0;
+  // Longest first, so each line takes its frame from its longest band.
+  const order = items.map((_, k) => k).sort((p, q) => items[q]!.length - items[p]!.length);
+  for (const k of order) {
+    if (used.has(k)) continue;
+    const lineId = lines++;
+    const { band, dir } = items[k]!;
+    const n = perp(dir);
+    const origin = band.start;
+    const on = (p: Vec2) => dot(sub(p, origin), dir);
+    const off = (p: Vec2) => dot(sub(p, origin), n);
+    const at = (s: number, o = 0): Vec2 => add(origin, add(scale(dir, s), scale(n, o)));
+    const line: { u0: number; u1: number; band: Band }[] = [];
+    items.forEach((it, m) => {
+      if (used.has(m)) return;
+      if (Math.abs(cross(dir, it.dir)) > PARALLEL_SIN) return;
+      const t = Math.max(band.thickness, it.band.thickness);
+      if (Math.abs(it.band.thickness - band.thickness) > Math.max(2, 0.3 * t)) return;
+      const mid: Vec2 = [(it.band.start[0] + it.band.end[0]) / 2, (it.band.start[1] + it.band.end[1]) / 2];
+      if (Math.abs(off(mid)) > Math.max(1.5, 0.25 * t)) return;
+      const s0 = on(it.band.start);
+      const s1 = on(it.band.end);
+      line.push({ u0: Math.min(s0, s1), u1: Math.max(s0, s1), band: it.band });
+      used.add(m);
+    });
+    line.sort((p, q) => p.u0 - q.u0);
+    const thickness = band.thickness;
+    let current: Piece | null = null;
+    let steadySum = 0;
+    let steadyWeight = 0;
+    /** Where the wall last started running solid: its start, or the end of its last opening. */
+    let solidFrom = 0;
+    const startAt = (u0: number, u1: number) => {
+      solidFrom = u0;
+      current = { dir, origin, thickness, u0, u1, openings: [], steady: 1, line: lineId };
+      steadySum = 0;
+      steadyWeight = 0;
+    };
+    const close = () => {
+      const c = current as Piece | null;
+      if (c && c.u1 - c.u0 >= ELONGATION * c.thickness) {
+        c.steady = steadyWeight ? steadySum / steadyWeight : 1;
+        pieces.push(c);
+      }
+      current = null;
+    };
+    for (const l of line) {
+      const c = current as Piece | null;
+      if (c && l.u0 <= c.u1 + JOIN_GAP) {
+        c.u1 = Math.max(c.u1, l.u1);
+      } else if (c) {
+        const parts = gapParts(map, mask, at, c.u1, l.u0, thickness, options.minOpening);
+        parts.forEach(([a, b], k) => {
+          const before = k ? a - parts[k - 1]![1] : a - solidFrom;
+          const after = k < parts.length - 1 ? parts[k + 1]![0] - b : l.u1 - b;
+          const gap = { origin, dir, thickness, a, b, sides: [before, after] as const };
+          const opening = openingIn(map, gap, options, faint);
+          const cur = current as Piece | null;
+          if (opening && cur) {
+            cur.openings.push({ ...opening, a, b });
+            cur.u1 = b;
+          } else {
+            if (cur) cur.u1 = a;
+            close();
+            startAt(b, b);
+          }
+          solidFrom = b;
+        });
+        (current as Piece | null)!.u1 = Math.max((current as Piece | null)!.u1, l.u1);
+      }
+      if (!current) startAt(l.u0, l.u1);
+      steadySum += l.band.steady * (l.u1 - l.u0);
+      steadyWeight += l.u1 - l.u0;
+    }
+    close();
+  }
+  return pieces;
+}
+
+const pointOn = (p: Piece, u: number): Vec2 => add(p.origin, scale(p.dir, u));
+
+/**
+ * Free ends that run on to another wall through nothing but doors and windows, clearly drawn: a door at the
+ * end of a wall, up to the wall across it; or, turning the corner, a wall that's only openings between the
+ * walls either end of it (an entrance with a window and a door), which gets a piece of its own. Extends
+ * `pieces`, `ends`, `joined` and `links` in place.
+ */
+function runOnThroughOpenings(
+  map: InkMap,
+  faint: InkMap,
+  mask: Uint8Array,
+  pieces: Piece[],
+  ends: [number, number][],
+  joined: [boolean, boolean][],
+  links: Set<number>[],
+  allowed: ReadonlySet<number>,
+  options: RecognitionOptions,
+): number[] {
+  const added: number[] = [];
+  /** The nearest wall a ray meets: its index, the distance to its centreline and to its near face. */
+  const meet = (from: Vec2, dir: Vec2, skip: number) => {
+    let best: { vi: number; s: number; face: number } | null = null;
+    pieces.forEach((v, vi) => {
+      if (vi === skip || (!allowed.has(vi) && !added.includes(vi))) return;
+      const sin = Math.abs(cross(dir, v.dir));
+      if (sin < MIN_JOIN_SIN) return;
+      const hit = intersectLines(from, dir, v.origin, v.dir);
+      if (!hit || hit.s <= 0) return;
+      const [v0, v1] = ends[vi]!;
+      if (hit.t < v0 - v.thickness / 2 || hit.t > v1 + v.thickness / 2) return;
+      if (!best || hit.s < best.s) best = { vi, s: hit.s, face: hit.s - v.thickness / (2 * sin) };
+    });
+    return best as { vi: number; s: number; face: number } | null;
+  };
+  const base = pieces.length;
+  for (let wi = 0; wi < base; wi++) {
+    if (!allowed.has(wi)) continue;
+    const w = pieces[wi]!;
+    for (const which of [0, 1] as const) {
+      if (joined[wi]![which]) continue;
+      const out = which === 0 ? -1 : 1;
+      const end = pointOn(w, ends[wi]![which]);
+      // The band runs on to its outer face; a wall turning the corner starts from the corner's middle.
+      const corner = sub(end, scale(w.dir, (out * w.thickness) / 2));
+      const rays = [
+        { from: end, dir: scale(w.dir, out), straight: true },
+        { from: corner, dir: perp(w.dir), straight: false },
+        { from: corner, dir: scale(perp(w.dir), -1), straight: false },
+      ];
+      for (const ray of rays) {
+        const hit = meet(ray.from, ray.dir, wi);
+        if (!hit || hit.face < options.minOpening || hit.face > options.maxOpening) continue;
+        const at = (s: number, o = 0): Vec2 => add(ray.from, add(scale(ray.dir, s), scale(perp(ray.dir), o)));
+        const first = ray.straight ? 0 : w.thickness / 2;
+        const parts = gapParts(map, mask, at, first, hit.face, w.thickness, options.minOpening);
+        if (!parts.length) continue;
+        const openings: Piece["openings"] = [];
+        for (const [a, b] of parts) {
+          const gap = {
+            origin: ray.from,
+            dir: ray.dir,
+            thickness: w.thickness,
+            a,
+            b,
+            sides: [0, 0] as const,
+          };
+          const o = openingIn(map, { ...gap, strict: true }, options, faint);
+          if (!o || o.category === "passage") break;
+          openings.push({ ...o, a, b });
+        }
+        if (openings.length < parts.length) continue;
+        if (ray.straight) {
+          const u = ends[wi]![which];
+          for (const o of openings)
+            w.openings.push(
+              out > 0
+                ? { ...o, a: u + o.a, b: u + o.b }
+                : {
+                    ...o,
+                    a: u - o.b,
+                    b: u - o.a,
+                    hinge: o.hinge === "start" ? "end" : "start",
+                    side: o.side === "left" ? "right" : "left",
+                  },
+            );
+          ends[wi]![which] = u + out * hit.s;
+        } else {
+          // Found from both its ends: keep the first.
+          const twin = pieces.slice(base).some((p, k) => {
+            const [p0, p1] = ends[base + k]!;
+            return (
+              Math.abs(cross(p.dir, ray.dir)) <= PARALLEL_SIN &&
+              closestPointOnSegment(ray.from, pointOn(p, p0), pointOn(p, p1)).distance <= w.thickness
+            );
+          });
+          if (!twin) {
+            const k = pieces.length;
+            pieces.push({
+              dir: ray.dir,
+              origin: ray.from,
+              thickness: w.thickness,
+              u0: 0,
+              u1: hit.s,
+              openings,
+              steady: 1,
+              line: -1 - k,
+            });
+            ends.push([0, hit.s]);
+            joined.push([true, true]);
+            links.push(new Set([wi, hit.vi]));
+            links[wi]!.add(k);
+            links[hit.vi]!.add(k);
+            added.push(k);
+          }
+          ends[wi]![which] -= (out * w.thickness) / 2;
+        }
+        joined[wi]![which] = true;
+        if (ray.straight) {
+          links[wi]!.add(hit.vi);
+          links[hit.vi]!.add(wi);
+        }
+        break;
+      }
+    }
+  }
+  return added;
+}
+
+/** Door swings are read from an ink map this sensitive (tracing uses 0.3): they're often drawn light. */
+export const FAINT_INK = 0.15;
+
+/**
+ * Finds the walls drawn in a picture, given its luminance (0 black to 255 white, one byte a pixel): its
+ * ink map and a fainter one for door swings, then {@link recognizePlan}.
+ */
+export function recognizePicture(
+  luminance: Uint8Array,
+  width: number,
+  height: number,
+  options: RecognitionOptions,
+): Recognition {
+  const map = inkMap(luminance, width, height);
+  const faint = inkMap(luminance, width, height, FAINT_INK);
+  return recognizePlan(map, options, { faint });
+}
+
+/**
+ * Finds the walls drawn in an ink map, with their doors and windows: see the module comment. `angle`, if
+ * given, is the drawing's direction (radians); otherwise it's found from the walls' edges.
+ */
+export function recognizePlan(
+  map: InkMap,
+  options: RecognitionOptions,
+  { angle, faint = map }: { angle?: number; faint?: InkMap } = {},
+): Recognition {
+  const { width, height } = map;
+  const mask = thickInk(map, options.minThickness);
+  let theta = angle ?? mainDirection(mask, width, height);
+  let bands = [
+    ...bandsAlong(mask, width, height, theta, options),
+    ...bandsAlong(mask, width, height, theta + Math.PI / 2, options),
+  ];
+  // The direction to a hundredth of a degree from how the long bands found lean, then once more along it.
+  if (angle === undefined) {
+    const leans = bands
+      .filter((b) => distance(b.start, b.end) >= 10 * b.thickness)
+      .map((b) => ({ lean: b.lean, weight: distance(b.start, b.end) }))
+      .sort((p, q) => p.lean - q.lean);
+    const total = leans.reduce((sum, l) => sum + l.weight, 0);
+    let acc = 0;
+    let delta = 0;
+    for (const l of leans) {
+      acc += l.weight;
+      if (acc >= total / 2) {
+        delta = l.lean;
+        break;
+      }
+    }
+    if (Math.abs(delta) > (0.02 * Math.PI) / 180 && Math.abs(delta) < (2 * Math.PI) / 180) {
+      theta += delta;
+      bands = [
+        ...bandsAlong(mask, width, height, theta, options),
+        ...bandsAlong(mask, width, height, theta + Math.PI / 2, options),
+      ];
+    }
+  }
+  const pieces = joinAlong(map, faint, mask, bands, options);
+
+  // Carry each end to the centreline of the wall it meets: an L corner, or the wall a T ends on.
+  const ends = pieces.map((p) => [p.u0, p.u1] as [number, number]);
+  const joined = pieces.map(() => [false, false] as [boolean, boolean]);
+  const links = pieces.map(() => new Set<number>());
+  pieces.forEach((w, wi) => {
+    for (const which of [0, 1] as const) {
+      const u = which === 0 ? w.u0 : w.u1;
+      let best: { u: number; delta: number; vi: number } | null = null;
+      pieces.forEach((v, vi) => {
+        if (vi === wi) return;
+        const sin = Math.abs(cross(w.dir, v.dir));
+        if (sin < MIN_JOIN_SIN) return;
+        const hit = intersectLines(w.origin, w.dir, v.origin, v.dir);
+        if (!hit) return;
+        const tol = Math.max(2, 0.5 * Math.max(w.thickness, v.thickness));
+        // Positive: past the end, outwards.
+        const delta = which === 0 ? u - hit.s : hit.s - u;
+        if (Math.abs(delta) > v.thickness / (2 * sin) + tol) return;
+        const reach = w.thickness / (2 * sin) + tol;
+        if (hit.t < v.u0 - reach || hit.t > v.u1 + reach) return;
+        const other = which === 0 ? w.u1 : w.u0;
+        if (which === 0 ? hit.s >= other : hit.s <= other) return;
+        if (!best || Math.abs(delta) < Math.abs(best.delta)) best = { u: hit.s, delta, vi };
+      });
+      if (best) {
+        const found = best as { u: number; vi: number };
+        ends[wi]![which] = found.u;
+        joined[wi]![which] = true;
+        links[wi]!.add(found.vi);
+        links[found.vi]!.add(wi);
+      }
+    }
+  });
+  // Crowded walls: another parallel wall runs alongside within a few thicknesses. Plans space parallel
+  // walls a room or a closet apart; hatching and shading pack bands together.
+  const crowded = pieces.map(() => false);
+  pieces.forEach((w, wi) =>
+    pieces.forEach((v, vi) => {
+      if (vi <= wi || Math.abs(cross(w.dir, v.dir)) > PARALLEL_SIN) return;
+      // With paper between them: a band against a wall's face is part of the same mass.
+      const gap = Math.abs(dot(sub(v.origin, w.origin), perp(w.dir)));
+      if (gap > CROWDED * Math.max(w.thickness, v.thickness) || gap < (w.thickness + v.thickness) / 2 + 2)
+        return;
+      const [a0, a1] = ends[wi]!;
+      const along = (u: number) => dot(sub(pointOn(v, u), w.origin), w.dir);
+      const b0 = Math.min(along(ends[vi]![0]), along(ends[vi]![1]));
+      const b1 = Math.max(along(ends[vi]![0]), along(ends[vi]![1]));
+      if (Math.min(a1, b1) - Math.max(a0, b0) >= 0.5 * Math.min(a1 - a0, b1 - b0)) {
+        crowded[wi] = true;
+        crowded[vi] = true;
+      }
+    }),
+  );
+
+  // The plan: the group of walls joined at corners and T junctions that looks most like one (the most
+  // solid length in walls of steady thickness that aren't crowded), and other groups within its box. Walls that
+  // cross don't link groups: hatching crosses itself, plans rarely do.
+  const group = new Int32Array(pieces.length).fill(-1);
+  const groups: { members: number[]; length: number }[] = [];
+  pieces.forEach((_, start) => {
+    if (group[start] !== -1) return;
+    const members: number[] = [];
+    const stack = [start];
+    group[start] = groups.length;
+    while (stack.length) {
+      const k = stack.pop()!;
+      members.push(k);
+      for (const m of links[k]!)
+        if (group[m] === -1) {
+          group[m] = groups.length;
+          stack.push(m);
+        }
+    }
+    // Solid wall only: what's read as openings in it is a guess.
+    const solid = (k: number) =>
+      ends[k]![1] - ends[k]![0] - pieces[k]!.openings.reduce((sum, o) => sum + (o.b - o.a), 0);
+    const length = members.reduce((s, k) => s + (crowded[k] ? 0 : solid(k) * pieces[k]!.steady), 0);
+    groups.push({ members, length });
+  });
+  const main = groups.reduce<{ members: number[]; length: number } | null>(
+    (best, g) => (!best || g.length > best.length ? g : best),
+    null,
+  );
+  if (!main) return { walls: [], angle: theta, bounds: null };
+  const box = (members: readonly number[]) => {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const k of members)
+      for (const p of [pointOn(pieces[k]!, ends[k]![0]), pointOn(pieces[k]!, ends[k]![1])]) {
+        x0 = Math.min(x0, p[0]);
+        y0 = Math.min(y0, p[1]);
+        x1 = Math.max(x1, p[0]);
+        y1 = Math.max(y1, p[1]);
+      }
+    return [x0, y0, x1, y1] as const;
+  };
+  const [mx0, my0, mx1, my1] = box(main.members);
+  const margin = options.maxLeaf;
+  const kept = groups.filter((g) => {
+    if (g === main) return true;
+    const [x0, y0, x1, y1] = box(g.members);
+    const inside = x0 >= mx0 - margin && y0 >= my0 - margin && x1 <= mx1 + margin && y1 <= my1 + margin;
+    return inside;
+  });
+  // Walls of the plan that run on through openings, found only among its own walls, so nothing joins
+  // the plan to what's around it on the page.
+  const allowed = new Set(kept.flatMap((g) => g.members));
+  main.members.push(...runOnThroughOpenings(map, faint, mask, pieces, ends, joined, links, allowed, options));
+
+  const walls: RecognizedWall[] = [];
+  let bx0 = Infinity;
+  let by0 = Infinity;
+  let bx1 = -Infinity;
+  let by1 = -Infinity;
+  for (const g of kept) {
+    for (const k of g.members) {
+      const p = pieces[k]!;
+      const [u0, u1] = ends[k]!;
+      if (u1 - u0 < 2 * JOIN_GAP) continue;
+      const start = pointOn(p, u0);
+      const end = pointOn(p, u1);
+      for (const q of [start, end]) {
+        bx0 = Math.min(bx0, q[0]);
+        by0 = Math.min(by0, q[1]);
+        bx1 = Math.max(bx1, q[0]);
+        by1 = Math.max(by1, q[1]);
+      }
+      const free = (joined[k]![0] ? 0 : 1) + (joined[k]![1] ? 0 : 1);
+      let confidence = [1, 0.85, 0.6][free]!;
+      if (p.steady < 0.75) confidence *= 0.8;
+      if (u1 - u0 < 4 * p.thickness) confidence *= 0.8;
+      if (g !== main) confidence *= 0.75;
+      if (crowded[k]) confidence *= 0.6;
+      walls.push({
+        start,
+        end,
+        thickness: p.thickness,
+        confidence,
+        openings: p.openings
+          .filter((o) => o.a >= u0 && o.b <= u1)
+          .map(({ a, b, ...o }) => ({ ...o, offset: (a + b) / 2 - u0, width: b - a })),
+      });
+    }
+  }
+  return {
+    walls: snapEnds(walls),
+    angle: theta,
+    bounds: walls.length
+      ? [
+          [bx0, by0],
+          [bx1, by1],
+        ]
+      : null,
+  };
+}
+
+/** Ends within half a pixel of each other made identical, so walls join exactly. */
+function snapEnds(walls: RecognizedWall[]): RecognizedWall[] {
+  const points: Vec2[] = [];
+  const snap = (p: Vec2): Vec2 => {
+    for (const q of points) if (distance(p, q) <= 0.5) return q;
+    points.push(p);
+    return p;
+  };
+  return walls.map((w) => ({ ...w, start: snap(w.start), end: snap(w.end) }));
+}

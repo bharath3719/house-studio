@@ -28,17 +28,26 @@ Last updated: 2026-12-12
 
   See the [Milestones](../products/house-studio/docs/MILESTONES.md#demo-run--2026-12-12).
 
-- **Next action:** decide what the private beta needs: where the app is hosted, who is invited, and a timed run of the M3 demo by a person. Then M4, automatic floor-plan recognition. Friction left from the three demo runs is listed in the milestones.
+- **house-studio: M4 Import v2, automatic recognition, in progress.** Slice 1, Find walls, done (2026-12-12). A scanned or photographed plan with its scale set gets its walls, doors and windows found in the browser in a second or two, with no model and no server. They're found by image analysis in a Web Worker. They're drawn over the picture for review, with unsure ones flagged, and a click leaves any out. Make walls builds the rest as one undo step, squared to the plan with the picture turned to match.
+  - On the M3 demo's scan it finds 96% of the walls and every door and window. A benchmark in CI holds it there ([ADR 0015](decisions/0015-floor-plan-recognition-in-the-browser.md)).
+  - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-1-find-walls--2026-12-12).
+- **Next action:** M4 slice 2. First, more plans with ground truth for the benchmark: one plan is the biggest risk to the ≥ 90% target. Then:
+  - reading room names and the scale from the drawing's text;
+  - quick fixes in the review (join, extend, split);
+  - IFC.
+
+  The private beta waits until it's called for. Hosting is chosen (Cloudflare Pages, static), but nothing is deployed. Friction left from the three demo runs is listed in the milestones.
+
 - Open decisions in [the PRD](../products/house-studio/docs/PRD.md#open-questions) still don't block M1.
 
 ## Next
 
-- **house-studio private beta** of the MVP (M1 to M3): draw or import a floor plan, get a 3D house, furnish it, render it, export it.
+- **house-studio private beta** of the MVP (M1 to M3): draw or import a floor plan, get a 3D house, furnish it, render it, export it. Hosted on Cloudflare Pages when it starts; still to decide: who is invited, and a timed run of the M3 demo by a person.
 - **Shared foundation** extracted as it emerges: `@keystone/ui`, `@keystone/engine-3d`, `@keystone/geometry`, `@keystone/file-io`, `@keystone/doc-model`, `@keystone/telemetry`.
 
 ## Later
 
-- house-studio M4 (automatic floor-plan recognition, IFC), M5 (presentation and drawings), M6 (cloud and collaboration, public launch).
+- house-studio M4's remaining slices (recognition quality and review tools, IFC, DWG), M5 (presentation and drawings), M6 (cloud and collaboration, public launch).
 - Product #2, picked from [IDEAS.md](IDEAS.md).
 
 ## Shared foundation map

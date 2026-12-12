@@ -588,6 +588,39 @@
   stroke: var(--danger);
 }
 
+/* Find walls' review (ADR 0015): what will be made in the accent, what's unsure in the warning colour, what's
+   left out as a dashed outline. Openings cut their wall's band. */
+.draw-overlay__found {
+  --found: var(--accent);
+  fill: color-mix(in srgb, var(--found) 26%, transparent);
+  stroke: var(--found);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.draw-overlay__found.is-unsure {
+  --found: var(--warning);
+}
+
+.draw-overlay__found--opening {
+  fill: color-mix(in srgb, var(--plan-bg) 80%, transparent);
+}
+
+.draw-overlay__found--line {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.draw-overlay__found.is-dropped {
+  --found: var(--text-faint);
+  fill: none;
+  stroke-dasharray: 4 3;
+}
+
+.draw-overlay__found.is-hot {
+  stroke-width: 2.5;
+}
+
 /* ── Plan ──────────────────────────────────────────── */
 
 .plan {
@@ -1373,6 +1406,10 @@ div.inspector__warning {
 .facts dd {
   margin: 0;
   font-size: var(--text-sm);
+}
+
+.facts dd.is-warning {
+  color: var(--warning);
 }
 
 .shortcuts {

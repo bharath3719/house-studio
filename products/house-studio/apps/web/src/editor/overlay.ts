@@ -13,6 +13,19 @@ export interface DimOverlay {
   invalid?: boolean;
 }
 
+/** A wall or opening found in a picture, under review (ADR 0015), in plan coordinates (mm). */
+export interface FoundShape {
+  /** A wall's band, an opening's gap across its wall (both closed), or a swing or glazing line (open). */
+  readonly kind: "wall" | "opening" | "line";
+  readonly points: readonly Vec2[];
+  /** Found with a confidence under `UNSURE`: worth a look. */
+  readonly unsure: boolean;
+  /** Left out: it won't be made. */
+  readonly dropped: boolean;
+  /** Under the pointer: a click leaves it out or puts it back. */
+  readonly hot: boolean;
+}
+
 /**
  * Screen-space drawing aids, described in plan coordinates (mm). The React overlay projects
  * them to the viewport on every camera change, so they stay crisp and pinned to the model.
@@ -36,6 +49,8 @@ export interface DrawOverlay {
    * in the plan view only.
    */
   shapes?: readonly { readonly points: readonly Vec2[]; readonly invalid?: boolean }[];
+  /** What Find walls found, under review: drawn in the plan view only. */
+  found?: readonly FoundShape[];
   /** A dimension being placed, drawn like a real one. */
   dimension?: {
     readonly start: Vec2;

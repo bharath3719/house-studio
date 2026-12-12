@@ -49,6 +49,7 @@ export function DrawingOverlay({ view }: { view: EditorView }) {
     return { x: s.x - rect.left, y: s.y - rect.top };
   };
   const shapes = view.kind === "plan" ? (overlay?.shapes ?? []) : [];
+  const found = view.kind === "plan" ? (overlay?.found ?? []) : [];
 
   const segment = overlay?.segment;
   let label: { pos: Pt; text: string } | null = null;
@@ -87,6 +88,27 @@ export function DrawingOverlay({ view }: { view: EditorView }) {
   return (
     <div className="draw-overlay" aria-hidden>
       <svg className="draw-overlay__svg">
+        {found.map((shape, i) => {
+          const points = shape.points
+            .map((p) => {
+              const s = at(p);
+              return `${s.x},${s.y}`;
+            })
+            .join(" ");
+          const className = [
+            `draw-overlay__found draw-overlay__found--${shape.kind}`,
+            shape.unsure ? "is-unsure" : "",
+            shape.dropped ? "is-dropped" : "",
+            shape.hot ? "is-hot" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          return shape.kind === "line" ? (
+            <polyline key={`found-${i}`} className={className} points={points} />
+          ) : (
+            <polygon key={`found-${i}`} className={className} points={points} />
+          );
+        })}
         {shapes.map((shape, i) => (
           <polygon
             key={`shape-${i}`}

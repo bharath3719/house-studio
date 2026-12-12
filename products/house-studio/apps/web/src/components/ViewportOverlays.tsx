@@ -37,7 +37,7 @@ export function ViewportOverlays() {
       <LevelBar />
       <FirstSteps />
       {state.showPerf ? <PerfOverlay /> : null}
-      {empty && state.tool !== "underlay" ? (
+      {empty && state.tool !== "underlay" && state.tool !== "review" ? (
         <div className="viewport__hint">{emptyHint(state.tool, underlayKind(editor.shownUnderlays()))}</div>
       ) : null}
       {notice ? (

@@ -296,6 +296,16 @@ import { traceLinework } from "./drawingTrace";
 import { traceAt } from "./trace";
 import { UnderlayDrawings } from "./underlayDrawings";
 import { UnderlayImages } from "./underlayImages";
+import {
+  keptWalls,
+  pictureScaleSet,
+  recognitionInPlan,
+  recognitionOptions,
+  startRecognition,
+  toggleReviewItem,
+  type RecognitionReview,
+  type ReviewItem,
+} from "./planRecognition";
 import { UnderlayScene } from "./underlayScene";
 import { ModelLibrary } from "./modelLibrary";
 import {
@@ -320,6 +330,7 @@ import {
   FurnitureTool,
   OpeningTool,
   PaintTool,
+  ReviewTool,
   RoofTool,
   SelectTool,
   StairTool,
@@ -583,6 +594,10 @@ export class Editor {
   readonly help = new Signal<HelpTab | null>(null);
   /** The first-steps list shows (a per-browser preference). */
   readonly firstStepsShown = new Signal<boolean>(loadFirstSteps());
+  /** What Find walls found in a picture, while it's reviewed (ADR 0015); null when there's no review. */
+  readonly review = new Signal<RecognitionReview | null>(null);
+  /** Find walls at work: stops it. */
+  private findingWalls: { cancel: () => void } | null = null;
 
   private readonly tools: {
     select: SelectTool;
@@ -596,6 +611,7 @@ export class Editor {
     paint: PaintTool;
     furniture: FurnitureTool;
     underlay: UnderlayTool;
+    review: ReviewTool;
   };
   private tool: Tool;
   /** The view the pointer is in (or was last in): where tools take their input from. */
@@ -699,6 +715,7 @@ export class Editor {
       paint: new PaintTool(this),
       furniture: new FurnitureTool(this),
       underlay: new UnderlayTool(this),
+      review: new ReviewTool(this),
     };
     this.tool = this.tools.select;
     this.images = new UnderlayImages(assets);
@@ -1267,7 +1284,7 @@ export class Editor {
     this.tool = this.tools[id];
     // A tool that adds or paints things shows its own settings, not whatever was selected. Set scale and
     // the other underlay steps work on the selected underlay.
-    if (id !== "select" && id !== "underlay") this.setSelection([], false);
+    if (id !== "select" && id !== "underlay" && id !== "review") this.setSelection([], false);
     // Roofs being added should be seen.
     if (id === "roof" && !this.showRoofs) this.toggleRoofs();
     this.tool.activate?.();
@@ -2484,7 +2501,8 @@ export class Editor {
   /** Shows or hides every underlay (a view setting, like roofs). */
   toggleUnderlays(): void {
     this.showUnderlays = !this.showUnderlays;
-    if (!this.showUnderlays && this.tool.id === "underlay") this.setTool("select");
+    if (!this.showUnderlays && (this.tool.id === "underlay" || this.tool.id === "review"))
+      this.setTool("select");
     this.underlayScene.sync();
     this.refreshPlan();
     this.refresh();
@@ -3002,9 +3020,8 @@ export class Editor {
 
   /**
    * Makes walls, with their doors and windows, from a drawing underlay (ADR 0011): the walls found on its
-   * wall layers (or every shown layer if none is marked), on the underlay's level, in the wall tool's type
-   * (a variant of it for each thickness), as one undo step. Walls already there are skipped, and new walls
-   * are split where they cross others so they join. Returns how many walls were made.
+   * wall layers (or every shown layer if none is marked), as one undo step (see `buildFoundWalls`).
+   * Returns how many walls were made.
    */
   makeWallsFromDrawing(id: string): number {
     const u = this.store.get(id);
@@ -3015,31 +3032,47 @@ export class Editor {
       return 0;
     }
     this.finishToolWork();
-    const existing = this.levelWalls(u.level);
     const inPlan = analysis.walls.walls.map((w) => ({
       ...w,
       start: localToPlan(u, w.start),
       end: localToPlan(u, w.end),
     }));
-    // A wall already drawn along a found one stays as it is, but takes the doors and windows found in it.
-    const onExisting: { host: WallEntity; opening: FoundOpening }[] = [];
-    const found = inPlan.filter((w) => {
-      const host = existing.find((e) => coincides(e, w));
-      if (!host) return true;
-      onExisting.push(...openingsOnto(host, w, this.openings()).map((opening) => ({ host, opening })));
-      return false;
-    });
-    if (!found.length && !onExisting.length) {
+    const made = this.buildFoundWalls(u, inPlan, { near: () => 5 });
+    if (made === null)
       this.showNotice(
         analysis.walls.walls.length
           ? "Those walls are already there."
           : `No walls found on ${analysis.wallLayers.join(", ") || "the shown layers"}. Check which layers draw walls.`,
         "error",
       );
-      return 0;
-    }
+    return made ?? 0;
+  }
+
+  /**
+   * Builds walls found in an underlay (a drawing's linework, ADR 0011, or a picture, ADR 0015) on its level,
+   * with their doors and windows, as one undo step: walls in the wall tool's type (a variant of it for each
+   * thickness, rounded to 0.1 mm), split where they cross others so they join, each turned so its exterior
+   * faces out. A found wall within `near` mm of a wall already drawn along it isn't made again, but its
+   * openings go onto that wall where they fit. `also` makes further changes in the same step. Returns how
+   * many walls were made, or null if there was nothing to make.
+   */
+  private buildFoundWalls(
+    u: UnderlayEntity,
+    walls: readonly FoundWallIn[],
+    { near, also }: { near: (wall: FoundWallIn) => number; also?: (tx: Transaction<HouseEntity>) => void },
+  ): number | null {
+    const existing = this.levelWalls(u.level);
+    // A wall already drawn along a found one stays as it is, but takes the doors and windows found in it.
+    const onExisting: { host: WallEntity; opening: FoundOpeningIn }[] = [];
+    const found = walls.filter((w) => {
+      const host = existing.find((e) => coincides(e, w, near(w)));
+      if (!host) return true;
+      onExisting.push(...openingsOnto(host, w, this.openings()).map((opening) => ({ host, opening })));
+      return false;
+    });
+    if (!found.length && !onExisting.length) return null;
     // Split where walls cross, so they join there; openings go with the piece they're in.
-    const pieces: { start: Vec2; end: Vec2; thickness: number; openings: FoundOpening[] }[] = [];
+    const pieces: { start: Vec2; end: Vec2; thickness: number; openings: FoundOpeningIn[] }[] = [];
     found.forEach((w, i) => {
       const others = [...existing, ...found.filter((_, j) => j !== i)];
       const length = distance(w.start, w.end);
@@ -3064,6 +3097,24 @@ export class Editor {
       const types = new Map<number, string>();
       const wallNames = this.store.ofKind("Wall").map((w) => w.name);
       const openingNames = this.openings().map((o) => o.name);
+      const put = (host: string, o: FoundOpeningIn) => {
+        const type = foundOpeningType(o);
+        const opening = createOpening({
+          name: nextName(openingNamePrefix(type), openingNames),
+          host,
+          typeId: type.id,
+          offset: Math.round(o.offset * 10) / 10,
+          width: Math.round(o.width * 10) / 10,
+          height: type.height,
+          sill: type.sill,
+          hinge: o.hinge,
+          side: o.side,
+        });
+        openingNames.push(opening.name);
+        tx.put(opening);
+        if (type.category === "door") doors++;
+        else windows++;
+      };
       const made: WallEntity[] = [];
       for (const piece of pieces) {
         const thickness = Math.round(piece.thickness * 10) / 10;
@@ -3085,58 +3136,13 @@ export class Editor {
         wallNames.push(wall.name);
         made.push(wall);
         tx.put(wall);
-        for (const o of piece.openings) {
-          const type = openingType(
-            o.category === "window"
-              ? DEFAULT_OPENING_TYPE.window
-              : o.double
-                ? "door-double"
-                : DEFAULT_OPENING_TYPE.door,
-          );
-          const opening = createOpening({
-            name: nextName(openingNamePrefix(type), openingNames),
-            host: wall.id,
-            typeId: type.id,
-            offset: Math.round(o.offset * 10) / 10,
-            width: Math.round(o.width * 10) / 10,
-            height: type.height,
-            sill: type.sill,
-            hinge: o.hinge,
-            side: o.side,
-          });
-          openingNames.push(opening.name);
-          tx.put(opening);
-          if (type.category === "door") doors++;
-          else windows++;
-        }
+        for (const o of piece.openings) put(wall.id, o);
       }
       // Exterior layers face out: a wall with walls all round its right side and open space to its left is flipped.
       const all = [...existing, ...made];
       for (const wall of made) if (outsideOnLeft(wall, all)) tx.update(wall.id, { flipped: true });
-      for (const { host, opening: o } of onExisting) {
-        const type = openingType(
-          o.category === "window"
-            ? DEFAULT_OPENING_TYPE.window
-            : o.double
-              ? "door-double"
-              : DEFAULT_OPENING_TYPE.door,
-        );
-        const opening = createOpening({
-          name: nextName(openingNamePrefix(type), openingNames),
-          host: host.id,
-          typeId: type.id,
-          offset: Math.round(o.offset * 10) / 10,
-          width: Math.round(o.width * 10) / 10,
-          height: type.height,
-          sill: type.sill,
-          hinge: o.hinge,
-          side: o.side,
-        });
-        openingNames.push(opening.name);
-        tx.put(opening);
-        if (type.category === "door") doors++;
-        else windows++;
-      }
+      for (const { host, opening } of onExisting) put(host.id, opening);
+      also?.(tx);
     });
     const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const extras = [doors ? count(doors, "door") : "", windows ? count(windows, "window") : ""].filter(
@@ -3148,6 +3154,148 @@ export class Editor {
         : `Added ${extras.join(" and ")} from ${u.name} to the walls already there.`,
     );
     return pieces.length;
+  }
+
+  // ── Find walls (ADR 0015) ─────────────────────────────────────
+
+  /**
+   * Finds the walls, doors and windows drawn in a picture underlay, in a worker, and opens the review: the
+   * review tool, with the picture selected and shown in the plan. Needs the picture's scale set. Returns
+   * whether it started.
+   */
+  findWalls(id: string): boolean {
+    const u = this.store.get(id);
+    if (!isUnderlay(u) || isDrawingUnderlay(u)) return false;
+    if (!pictureScaleSet(u)) {
+      this.showNotice("Set the scale first, so walls can be measured.", "error");
+      return false;
+    }
+    const picture = this.images.luminance(u.asset);
+    if (!picture) {
+      this.showNotice("The picture hasn't loaded yet.", "error");
+      return false;
+    }
+    if (u.level !== this.activeLevel) this.setActiveLevel(u.level);
+    if (!this.showUnderlays) this.toggleUnderlays();
+    if (this.viewMode === "3d") this.setViewMode("plan");
+    this.finishToolWork();
+    if (this.tool.id !== "select") this.setTool("select");
+    const empty = { walls: [], turn: 0, droppedWalls: new Set<number>(), droppedOpenings: new Set<string>() };
+    this.review.set({ underlay: id, status: "finding", seconds: 0, ...empty });
+    this.setTool("review");
+    this.setSelection([id]);
+    const started = performance.now();
+    const run = startRecognition({
+      luminance: picture.data,
+      width: picture.width,
+      height: picture.height,
+      options: recognitionOptions(u.scale * picture.scale),
+    });
+    this.findingWalls = run;
+    run.result.then(
+      (recognition) => {
+        if (this.findingWalls !== run) return;
+        this.findingWalls = null;
+        const now = this.store.get(id);
+        if (!isUnderlay(now)) {
+          this.cancelReview();
+          return;
+        }
+        const { walls, turn } = recognitionInPlan(now, recognition, picture.scale);
+        if (!walls.length) {
+          this.cancelReview();
+          this.showNotice("No walls found in this picture.", "error");
+          return;
+        }
+        const seconds = Math.round((performance.now() - started) / 100) / 10;
+        this.setReview({ ...empty, underlay: id, status: "ready", walls, turn, seconds });
+      },
+      (error: unknown) => {
+        if (this.findingWalls !== run) return;
+        this.findingWalls = null;
+        console.error("Couldn't find walls", error);
+        this.cancelReview();
+        this.showNotice("Couldn't find walls in this picture.", "error");
+      },
+    );
+    return true;
+  }
+
+  /** In the review, leaves a found wall or opening out, or puts it back. */
+  toggleReviewed(item: ReviewItem): void {
+    const review = this.review.get();
+    if (review?.status !== "ready" || !review.walls[item.wall]) return;
+    this.setReview(toggleReviewItem(review, item));
+  }
+
+  /**
+   * Makes the walls the review keeps, with their openings, as one undo step (`buildFoundWalls`), turning the
+   * picture with them where they were squared to the plan, and ends the review. Returns how many walls were
+   * made.
+   */
+  makeReviewedWalls(): number {
+    const review = this.review.get();
+    if (review?.status !== "ready") return 0;
+    const u = this.store.get(review.underlay);
+    if (!isUnderlay(u)) {
+      this.cancelReview();
+      return 0;
+    }
+    const walls = keptWalls(review);
+    if (!walls.length) {
+      this.showNotice("Every wall is left out.", "error");
+      return 0;
+    }
+    const made = this.buildFoundWalls(u, walls, {
+      // A wall traced by hand is within half a thickness of where it's drawn.
+      near: (w) => Math.max(5, w.thickness / 2),
+      also: (tx) => {
+        if (review.turn) tx.update(u.id, turnedAbout(u, u.position, review.turn));
+      },
+    });
+    if (made === null) this.showNotice("Those walls are already there.", "error");
+    this.closeReview(true);
+    this.setTool("select");
+    if (this.store.has(u.id)) this.select([u.id]);
+    return made ?? 0;
+  }
+
+  /** Ends the review without making anything, back to the select tool with the picture selected. */
+  cancelReview(): void {
+    const review = this.review.get();
+    this.closeReview(false);
+    if (this.tool.id === "review") this.setTool("select");
+    if (review && this.store.has(review.underlay)) this.select([review.underlay]);
+  }
+
+  /** Drops the review, if there is one: the review tool calls this when it's left. */
+  dropReview(): void {
+    this.closeReview(false);
+  }
+
+  private setReview(review: RecognitionReview | null): void {
+    this.review.set(review);
+    this.tools.review.update();
+    this.refreshTool();
+  }
+
+  private closeReview(made: boolean): void {
+    const review = this.review.get();
+    if (!review) return;
+    this.findingWalls?.cancel();
+    this.findingWalls = null;
+    if (review.status === "ready") {
+      const openings = review.walls.reduce((n, w) => n + w.openings.length, 0);
+      this.track({
+        name: "recognize",
+        walls: review.walls.length,
+        openings,
+        leftOut: review.droppedWalls.size + review.droppedOpenings.size,
+        made,
+        seconds: review.seconds,
+      });
+    }
+    this.setReview(null);
   }
 
   /** Whether an underlay's picture or drawing is loading, ready or missing. */
@@ -4506,8 +4654,35 @@ export class Editor {
   }
 }
 
-/** Whether a found wall lies along a wall already drawn: the same line, within 5 mm, over half its length. */
-function coincides(existing: WallLine, wall: WallLine): boolean {
+/** A wall found in an underlay, in the plan: a drawing's, or a picture's with open passages too. */
+type FoundOpeningIn = Omit<FoundOpening, "category"> & {
+  readonly category: FoundOpening["category"] | "passage";
+};
+interface FoundWallIn {
+  readonly start: Vec2;
+  readonly end: Vec2;
+  readonly thickness: number;
+  readonly openings: readonly FoundOpeningIn[];
+}
+
+/** The opening type a found door, window or passage is made in. */
+function foundOpeningType(o: FoundOpeningIn) {
+  return openingType(
+    o.category === "window"
+      ? DEFAULT_OPENING_TYPE.window
+      : o.category === "passage"
+        ? "door-passage"
+        : o.double
+          ? "door-double"
+          : DEFAULT_OPENING_TYPE.door,
+  );
+}
+
+/**
+ * Whether a found wall lies along a wall already drawn: the same line, within `near` mm, over half its
+ * length.
+ */
+function coincides(existing: WallLine, wall: WallLine, near: number): boolean {
   const length = distance(existing.start, existing.end);
   const other = distance(wall.start, wall.end);
   if (length < 1e-6 || other < 1e-6) return false;
@@ -4516,7 +4691,7 @@ function coincides(existing: WallLine, wall: WallLine): boolean {
     (existing.end[1] - existing.start[1]) / length,
   ];
   const off = (p: Vec2) => Math.abs((p[0] - existing.start[0]) * d[1] - (p[1] - existing.start[1]) * d[0]);
-  if (off(wall.start) > 5 || off(wall.end) > 5) return false;
+  if (off(wall.start) > near || off(wall.end) > near) return false;
   const along = (p: Vec2) => (p[0] - existing.start[0]) * d[0] + (p[1] - existing.start[1]) * d[1];
   const [a, b] = [along(wall.start), along(wall.end)].sort((x, y) => x - y) as [number, number];
   return Math.min(b, length) - Math.max(a, 0) >= 0.5 * other;
@@ -4563,9 +4738,9 @@ function outsideOnLeft(wall: WallEntity, walls: readonly WallLine[]): boolean {
  */
 function openingsOnto(
   host: WallEntity,
-  wall: { start: Vec2; end: Vec2; openings: readonly FoundOpening[] },
+  wall: { start: Vec2; end: Vec2; openings: readonly FoundOpeningIn[] },
   openings: readonly OpeningEntity[],
-): FoundOpening[] {
+): FoundOpeningIn[] {
   const length = distance(host.start, host.end);
   const u: Vec2 = [(host.end[0] - host.start[0]) / length, (host.end[1] - host.start[1]) / length];
   const foundLength = distance(wall.start, wall.end);
@@ -4574,7 +4749,7 @@ function openingsOnto(
   const taken = openings
     .filter((o) => o.host === host.id)
     .map((o) => [o.offset - o.width / 2, o.offset + o.width / 2]);
-  const out: FoundOpening[] = [];
+  const out: FoundOpeningIn[] = [];
   for (const o of wall.openings) {
     const centre: Vec2 = [wall.start[0] + w[0] * o.offset, wall.start[1] + w[1] * o.offset];
     const offset = (centre[0] - host.start[0]) * u[0] + (centre[1] - host.start[1]) * u[1];

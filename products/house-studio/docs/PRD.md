@@ -1,6 +1,6 @@
 # PRD: 3D House Builder (`house-studio`)
 
-Status: Draft · Last updated: 2026-12-11
+Status: Draft · Last updated: 2026-12-12
 
 ## 1. Vision
 
@@ -109,3 +109,4 @@ Structural engineering calculations, MEP (plumbing, electrical, HVAC) design, pe
 | Q5  | Furniture/asset library source?                                                                | Own starter set (built as a parametric catalog, [ADR 0008](../../../docs/decisions/0008-furniture-from-a-parametric-catalog.md)) + licensed packs + user uploads; brand catalogs later |
 | Q6  | Final product name?                                                                            | Decide before private beta                                                                                                                                                             |
 | Q7  | Default units by region?                                                                       | Auto from locale, switchable per project                                                                                                                                               |
+| Q8  | Where is the private beta hosted?                                                              | **Decided 2026-12-12:** Cloudflare Pages, as a static site. Nothing deployed yet: M4 went first, and the beta starts when it's called for                                              |

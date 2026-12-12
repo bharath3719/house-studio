@@ -64,6 +64,20 @@ export class UnderlayImages {
     return { map: entry.ink, scale: entry.inkScale! };
   }
 
+  /**
+   * The picture's luminance (one byte a pixel, 0 black to 255 white) at the ink map's size, and how many image
+   * pixels one of its pixels covers, or null until the picture has loaded. Made fresh each time, for
+   * recognition to take away (ADR 0015).
+   */
+  luminance(id: string): { data: Uint8Array; width: number; height: number; scale: number } | null {
+    const entry = this.entry(id);
+    if (!entry.bitmap) return null;
+    return pictureLuminance(
+      entry.bitmap,
+      this.naturalSize.get(id) ?? [entry.bitmap.width, entry.bitmap.height],
+    );
+  }
+
   private entry(id: string): Entry {
     let entry = this.entries.get(id);
     if (!entry) {
@@ -123,6 +137,15 @@ export class UnderlayImages {
 
 /** Draws a bitmap at most {@link INK_MAP_MAX} px on a side and reduces it to ink; returns the map and image px per map px. */
 function makeInk(bitmap: ImageBitmap, natural: [number, number]): [InkMap, number] {
+  const { data, width, height, scale } = pictureLuminance(bitmap, natural);
+  return [inkMap(data, width, height), scale];
+}
+
+/** A bitmap drawn at most {@link INK_MAP_MAX} px on a side, as luminance, and image px per pixel of it. */
+function pictureLuminance(
+  bitmap: ImageBitmap,
+  natural: [number, number],
+): { data: Uint8Array; width: number; height: number; scale: number } {
   const k = Math.min(1, INK_MAP_MAX / Math.max(natural[0], natural[1]));
   const width = Math.max(1, Math.round(natural[0] * k));
   const height = Math.max(1, Math.round(natural[1] * k));
@@ -131,5 +154,5 @@ function makeInk(bitmap: ImageBitmap, natural: [number, number]): [InkMap, numbe
   context.imageSmoothingQuality = "high";
   context.drawImage(bitmap, 0, 0, width, height);
   const { data } = context.getImageData(0, 0, width, height);
-  return [inkMap(luminanceOf(data), width, height), natural[0] / width];
+  return { data: luminanceOf(data), width, height, scale: natural[0] / width };
 }

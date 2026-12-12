@@ -1,0 +1,118 @@
+{
+  "picture": "usda-plan-7048.jpg",
+  "about": "The walls of Plan No. 7048 as a person would model them, read by eye from the scan: centrelines in the scan's pixels (x right, y down), with the doors and windows in them, each from and to along the wall's axis. The recognition benchmark (benchmark/recognition.test.ts) scores against it. Places in 'ignore' hold things a reading may or may not call walls (a fireplace, a chimney, closet fronts drawn as doors, the porch's thin outline); nothing found there counts for or against it.",
+  "scale": { "from": [175, 1826], "to": [1214, 1826], "mm": 8534.4 },
+  "walls": [
+    {
+      "id": "front",
+      "from": [181, 1836],
+      "to": [1207, 1836],
+      "openings": [{ "kind": "door", "at": [857, 986] }]
+    },
+    {
+      "id": "right",
+      "from": [1207, 1836],
+      "to": [1207, 3382],
+      "openings": [
+        { "kind": "window", "at": [1939, 2057] },
+        { "kind": "window", "at": [2068, 2179] },
+        { "kind": "door", "at": [2189, 2300] },
+        { "kind": "window", "at": [2429, 2493] },
+        { "kind": "window", "at": [2625, 2729] },
+        { "kind": "window", "at": [2746, 2854] },
+        { "kind": "window", "at": [2973, 3105] }
+      ]
+    },
+    {
+      "id": "back",
+      "from": [509, 3382],
+      "to": [1207, 3382],
+      "openings": [{ "kind": "window", "at": [600, 745] }]
+    },
+    {
+      "id": "left, bedroom",
+      "from": [509, 2763],
+      "to": [509, 3382],
+      "openings": [{ "kind": "window", "at": [2977, 3105] }]
+    },
+    { "id": "entry, back", "from": [455, 2763], "to": [604, 2763], "openings": [] },
+    {
+      "id": "entry, side",
+      "from": [455, 2514],
+      "to": [455, 2763],
+      "openings": [
+        { "kind": "window", "at": [2529, 2625] },
+        { "kind": "door", "at": [2632, 2741] }
+      ]
+    },
+    {
+      "id": "living room, side",
+      "from": [181, 2514],
+      "to": [455, 2514],
+      "openings": [
+        { "kind": "window", "at": [207, 314] },
+        { "kind": "window", "at": [327, 439] }
+      ]
+    },
+    {
+      "id": "left, living room",
+      "from": [181, 1836],
+      "to": [181, 2514],
+      "openings": [
+        { "kind": "window", "at": [1916, 2039] },
+        { "kind": "window", "at": [2050, 2171] }
+      ]
+    },
+    { "id": "kitchen closet, left", "from": [611, 1836], "to": [611, 1918], "openings": [] },
+    { "id": "kitchen closet, right", "from": [749, 1836], "to": [749, 1918], "openings": [] },
+    {
+      "id": "kitchen closet, front",
+      "from": [611, 1918],
+      "to": [749, 1918],
+      "openings": [{ "kind": "door", "at": [616, 744] }]
+    },
+    { "id": "living room and hall", "from": [611, 2311], "to": [611, 2519], "openings": [] },
+    {
+      "id": "kitchen and bath",
+      "from": [761, 2312],
+      "to": [1207, 2312],
+      "openings": [{ "kind": "door", "at": [821, 929] }]
+    },
+    { "id": "hall closets, left", "from": [761, 2312], "to": [761, 2402], "openings": [] },
+    { "id": "hall closets, back", "from": [761, 2402], "to": [932, 2402], "openings": [] },
+    { "id": "hall closets, between", "from": [816, 2312], "to": [816, 2402], "openings": [] },
+    { "id": "bath, side", "from": [932, 2312], "to": [932, 2402], "openings": [] },
+    {
+      "id": "hall and bath passage",
+      "from": [611, 2516],
+      "to": [761, 2516],
+      "openings": [{ "kind": "door", "at": [633, 744] }]
+    },
+    { "id": "bath and bedroom", "from": [761, 2516], "to": [1207, 2516], "openings": [] },
+    {
+      "id": "bedroom, side",
+      "from": [761, 2516],
+      "to": [761, 2845],
+      "openings": [{ "kind": "door", "at": [2739, 2829] }]
+    },
+    { "id": "heater", "from": [761, 2845], "to": [851, 2845], "openings": [] },
+    {
+      "id": "between the bedrooms",
+      "from": [509, 2959],
+      "to": [1207, 2959],
+      "openings": [{ "kind": "door", "at": [632, 727] }]
+    },
+    { "id": "bedroom closet", "from": [509, 3116], "to": [599, 3116], "openings": [] }
+  ],
+  "ignore": [
+    { "what": "fireplace", "box": [585, 2035, 760, 2195] },
+    { "what": "chimney and heater closet", "box": [840, 2825, 965, 2970] },
+    { "what": "hall closet fronts", "box": [585, 2755, 615, 2970] },
+    { "what": "bedroom closet front", "box": [585, 3105, 615, 3390] },
+    { "what": "bedroom closet front", "box": [840, 2865, 1215, 2895] },
+    { "what": "vestibule by the bath", "box": [740, 2395, 945, 2525] },
+    { "what": "hall closet doors", "box": [745, 2315, 775, 2400] },
+    { "what": "curved closet in the hall", "box": [690, 2570, 770, 2690] },
+    { "what": "porch", "box": [1200, 2180, 1620, 2530] }
+  ]
+}

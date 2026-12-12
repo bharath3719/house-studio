@@ -5,6 +5,8 @@ packages:
 # One place for dependency versions. Packages reference these with "catalog:".
 catalog:
   "@eslint/js": ^10.0.1
+  # Decodes the recognition benchmark's scan in unit tests (M4); already in the lockfile through pdfjs-dist.
+  "@napi-rs/canvas": 1.2.1
   "@playwright/test": ^1.65.2
   "@types/node": ^26.6.11
   "@types/react": ^19.3.3

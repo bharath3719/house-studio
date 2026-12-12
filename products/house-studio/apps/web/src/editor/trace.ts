@@ -71,9 +71,15 @@ const MIN_CORNER_ANGLE = (30 * Math.PI) / 180;
  * the mean of a window around it an eighth of the picture wide. A closing (grow, then shrink, by one pixel)
  * fills pinholes and JPEG noise inside bands.
  *
- * `luminance` is one byte per pixel, 0 black to 255 white.
+ * `luminance` is one byte per pixel, 0 black to 255 white. `contrast` is how much darker than the paper
+ * around it ink is: lower keeps fainter lines (door swings drawn light) along with more of the paper's grain.
  */
-export function inkMap(luminance: Uint8Array, width: number, height: number): InkMap {
+export function inkMap(
+  luminance: Uint8Array,
+  width: number,
+  height: number,
+  contrast = INK_CONTRAST,
+): InkMap {
   const integral = new Float64Array((width + 1) * (height + 1));
   for (let y = 0; y < height; y++) {
     let row = 0;
@@ -96,7 +102,7 @@ export function inkMap(luminance: Uint8Array, width: number, height: number): In
         integral[y1 * (width + 1) + x0]! +
         integral[y0 * (width + 1) + x0]!;
       const mean = sum / ((x1 - x0) * (y1 - y0));
-      if (luminance[y * width + x]! < mean * (1 - INK_CONTRAST)) raw[y * width + x] = 1;
+      if (luminance[y * width + x]! < mean * (1 - contrast)) raw[y * width + x] = 1;
     }
   }
   return { width, height, ink: erode(dilate(raw, width, height), width, height) };

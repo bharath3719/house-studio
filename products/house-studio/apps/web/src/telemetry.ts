@@ -31,6 +31,15 @@ export type UsageEvent =
   | { name: "tool.use"; tool: string }
   | { name: "import"; kind: string; ok: boolean }
   | { name: "export"; format: string; ok: boolean }
+  | {
+      /** Find walls' review ended (ADR 0015): what was found, how much was left out, and whether walls were made. */
+      name: "recognize";
+      walls: number;
+      openings: number;
+      leftOut: number;
+      made: boolean;
+      seconds: number;
+    }
   | { name: "step"; step: string; minutes: number };
 
 /** The app's version and build, e.g. "0.3.0+616608b". */

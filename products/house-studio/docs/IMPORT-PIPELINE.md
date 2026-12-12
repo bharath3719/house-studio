@@ -1,6 +1,6 @@
 # Import pipeline: `house-studio`
 
-Status: Draft · Last updated: 2026-12-11
+Status: Draft · Last updated: 2026-12-12
 
 ## 1. Goal
 
@@ -58,10 +58,18 @@ Turns an image or scanned PDF into walls, doors, windows and rooms.
 - Fine-tune on our own data, collected only with explicit user opt-in.
 - Serve via ONNX on a GPU service first; consider ONNX Runtime Web (WebGPU) in the browser later for privacy and offline use.
 
+**Status (2026-12-12):** the first version runs in the browser, with no model and no server ([ADR 0015](../../../docs/decisions/0015-floor-plan-recognition-in-the-browser.md), M4 slice 1). It covers steps 1, 5, 6 and 7 for drawn plans by classical image analysis, in a Web Worker:
+
+- Thick ink is kept and read into bands along the drawing's two directions. The scan's skew is found from their edges, and the walls come out squared to the plan with the picture turned to match.
+- Bands join across door swings and window lines, and carry to the walls they meet. The biggest joined group is the plan.
+- Every wall and opening has a confidence. Find walls, in the Underlay panel, shows them for review: unsure ones are flagged, and a click leaves any out. Make walls builds the rest with the builder DXF drawings use.
+- Not yet: OCR (room names, dimension strings, scale from the drawing), symbols (stairs, fixtures), diagonal and curved walls, phone-photo correction, and vector PDF linework. A segmentation model can replace the band finding later behind the same output and review.
+
 **Benchmark (tracked in CI)**
 
 - Wall IoU and centerline accuracy; door/window precision and recall; room count and area error (%); time from upload to corrected model.
 - Target: ≥ 90% of walls correct before review on typical residential plans.
+- Now: one plan, the M3 demo's scan, with hand-drawn ground truth (`apps/web/e2e/fixtures/usda-plan-7048.truth.json`), scored by `apps/web/benchmark/recognition.test.ts`: walls found and wall precision (by length within 65 mm), door and window recall and precision. It fails under floors set just below its scores.
 
 ## 5. Manual-assisted import (M3, ships before ML)
 

@@ -25,6 +25,7 @@
     "three": "catalog:"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "catalog:",
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",

@@ -1,7 +1,7 @@
 # 0014: Onboarding teaches by doing, samples are saved documents, and crash reports and usage analytics are opt-in, anonymous and visible
 
 - **Status:** Proposed
-- **Date:** 2026-12-11
+- **Date:** 2026-12-11 (events amended 2026-12-12 by ADR 0015)
 
 ## Context
 
@@ -50,7 +50,7 @@ What's expensive to change:
 
 ### Usage analytics
 
-- **Events:** `session.start` (renderer, units, view, language, screen size class, first visit or returning), `project.new`, `project.open` (from the Open button, or a file dropped or imported), `sample.open` (which), `tool.use` (which tool, first time in a session), `import` (kind and whether it worked), `export` (format and whether it worked), `step` (a first-steps step done, and minutes into the session it happened). Crash reports travel beside the events, not as one. These answer the PRD's metrics: time to a first house, retention (install id by week), export rate, and where imports fail.
+- **Events:** `session.start` (renderer, units, view, language, screen size class, first visit or returning), `project.new`, `project.open` (from the Open button, or a file dropped or imported), `sample.open` (which), `tool.use` (which tool, first time in a session), `import` (kind and whether it worked), `export` (format and whether it worked), `step` (a first-steps step done, and minutes into the session it happened), and since ADR 0015 `recognize` (when Find walls' review ends: how many walls and openings were found, how many were left out, whether walls were made, and the seconds finding took). Crash reports travel beside the events, not as one. These answer the PRD's metrics: time to a first house, retention (install id by week), export rate, and where imports fail.
 - **Delivery:** batched, as JSON, to the endpoint: when 20 events wait, every minute, and when the page is hidden (`sendBeacon`). At most 100 wait; a batch that fails is dropped, never retried into a pile. Envelope, version 1: `{ v: 1, app, version, install, session, sent, events: [{ name, at, …props }], crashes: [report] }`.
 
 ### Where it lives

@@ -161,7 +161,7 @@ export function App() {
  * the ids of the materials the selected objects’ 3D meshes show (`selectedMeshMaterials`), and how the
  * 3D view is lit (`lighting`: sun or studio, exposure, the sun's strength and position in degrees, and how
  * many lamps shine, and the HDRI sky if there is one), and copies of the walls, openings, underlays, imported
- * models and furniture. It exposes no way to change the document.
+ * models and furniture, and of Find walls' review. It exposes no way to change the document.
  */
 function exposeTestHook(editor: Editor) {
   (window as unknown as { houseStudioTest?: unknown }).houseStudioTest = {
@@ -232,6 +232,19 @@ function exposeTestHook(editor: Editor) {
         level: w.level,
         flipped: w.flipped,
       })),
+    /** Find walls' review, if one is open: its status, the walls found and what's left out (ADR 0015). */
+    review: () => {
+      const review = editor.review.get();
+      return review
+        ? {
+            status: review.status,
+            turn: review.turn,
+            walls: review.walls.map((w) => ({ ...w, openings: w.openings.map((o) => ({ ...o })) })),
+            droppedWalls: [...review.droppedWalls],
+            droppedOpenings: [...review.droppedOpenings],
+          }
+        : null;
+    },
     underlays: () =>
       editor.store
         .all()
