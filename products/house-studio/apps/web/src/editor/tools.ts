@@ -63,6 +63,7 @@ import {
 import { levelBelow } from "../domain/levels";
 import {
   crossingsAlong,
+  endsWithin,
   JOIN_TOLERANCE,
   planEndpointMove,
   planWallMove,
@@ -1372,16 +1373,21 @@ export class WallTool implements Tool {
 
   /**
    * Splits the wall just placed from `from` to `to` where it crosses other walls on the level, so
-   * it joins each of them: walls only join where they share a point or one ends on another.
+   * it joins each of them: walls only join where they share a point or one ends on another. Free ends of
+   * walls just short of it, or just past it, are moved onto it (`endsWithin`).
    */
   private splitAtCrossings(chain: Chain, from: Vec2, to: Vec2): void {
     const placed = chain.tx.get(chain.previewId);
     if (!isWall(placed)) return;
-    const cuts = crossingsAlong(
-      from,
-      to,
-      this.editor.levelWalls().filter((w) => w.id !== placed.id),
-    );
+    const others = () => this.editor.levelWalls().filter((w) => w.id !== placed.id);
+    const stubs = endsWithin(from, to, others(), placed.thickness / 2);
+    if (stubs.length) {
+      const patches = new Map(stubs.map((m) => [m.id, { [m.end]: m.to }]));
+      const offsets = this.editor.planOpenings()(patches);
+      patches.forEach((patch, id) => chain.tx.update(id, patch));
+      offsets.forEach((offset, id) => chain.tx.update(id, { offset }));
+    }
+    const cuts = crossingsAlong(from, to, others());
     if (!cuts.length) return;
     const dir = normalize(sub(to, from));
     const corners = [...cuts.map((d) => add(from, scale(dir, d))), to];
@@ -2104,7 +2110,12 @@ export class UnderlayTool implements Tool {
   private snap(p: ToolPointer): SnapResult | null {
     // The underlay can't be traced while it's following the pointer.
     const moving = this.first !== null && this.step === "move";
-    return this.editor.snapAt(p, { walls: this.editor.levelWalls(), trace: !moving });
+    // Set scale: plans are dimensioned to outside faces, so the corners of faces are offered too.
+    return this.editor.snapAt(p, {
+      walls: this.editor.levelWalls(),
+      trace: !moving,
+      faces: this.step === "scale",
+    });
   }
 
   /** Move: puts the underlay where the second click at `to` would. */

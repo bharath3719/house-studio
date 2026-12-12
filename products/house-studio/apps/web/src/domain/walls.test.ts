@@ -19,6 +19,7 @@ import {
   planEndpointMove,
   planWallMove,
   solveWallOutlines,
+  endsWithin,
   wallOffsets,
 } from "./walls";
 
@@ -259,6 +260,39 @@ describe("editing with joins kept", () => {
     expect(closestPointOnSegment([0, 4100], lines.get("left")!.start, lines.get("left")!.end).distance).toBe(
       0,
     );
+  });
+});
+
+describe("endsWithin", () => {
+  it("moves a free end just past a new wall back onto its line", () => {
+    const partition = wall([1000, 3000], [1000, -7], { id: "partition" });
+    // A 100 mm wall along y = 0 crosses the partition 7 mm from its end.
+    expect(endsWithin([0, 0], [4000, 0], [partition], 50)).toEqual([
+      { id: "partition", end: "end", to: [1000, 0] },
+    ]);
+    // From its start too.
+    const reversed = wall([1000, -7], [1000, 3000], { id: "reversed" });
+    expect(endsWithin([0, 0], [4000, 0], [reversed], 50)).toEqual([
+      { id: "reversed", end: "start", to: [1000, 0] },
+    ]);
+  });
+
+  it("moves a free end just short of a new wall on onto its line", () => {
+    const short = wall([1000, 3000], [1000, 27], { id: "short" });
+    expect(endsWithin([0, 0], [4000, 0], [short], 50)).toEqual([{ id: "short", end: "end", to: [1000, 0] }]);
+  });
+
+  it("leaves ends out of reach, ends another wall meets, walls across it or along it, and short walls", () => {
+    expect(endsWithin([0, 0], [4000, 0], [wall([1000, 3000], [1000, -80])], 50)).toEqual([]);
+    expect(endsWithin([0, 0], [4000, 0], [wall([1000, 3000], [1000, 80])], 50)).toEqual([]);
+    const partition = wall([1000, 3000], [1000, -7], { id: "partition" });
+    const meets = wall([1000, -7], [3000, -7], { id: "meets" });
+    expect(endsWithin([0, 0], [4000, 0], [partition, meets], 50)).toEqual([]);
+    expect(endsWithin([0, 0], [4000, 0], [wall([1000, 3000], [1000, -3000])], 50)).toEqual([]);
+    expect(endsWithin([0, 0], [4000, 0], [wall([500, 20], [3500, 20])], 50)).toEqual([]);
+    expect(endsWithin([0, 0], [4000, 0], [wall([1000, 60], [1000, -7])], 50)).toEqual([]);
+    // Ending just short of where the new wall's line would be, but beyond the new wall's end.
+    expect(endsWithin([0, 0], [4000, 0], [wall([5000, 3000], [5000, 20])], 50)).toEqual([]);
   });
 });
 

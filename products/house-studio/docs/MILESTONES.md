@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-11 (M3 design pass)
+Status: Draft · Last updated: 2026-12-12 (M3 demo run)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -9,7 +9,7 @@ Each milestone ends in a **demo**: something a real user can do end to end. **MV
 | M0        | Done        |
 | M1        | Done        |
 | M2        | Done        |
-| M3        | In progress |
+| M3        | Done        |
 | M4 to M6  | Not started |
 
 ---
@@ -474,7 +474,7 @@ Then it is seen in 3D in London's midsummer evening sun at 19:30, and at 22:00 w
 
 **Next:** M3.
 
-## M3: Import v1 + exports → **MVP, private beta**
+## M3: Import v1 + exports ✔ (2026-12-12) → **MVP, private beta**
 
 - Image/PDF underlay with scale calibration and trace tools
 - DXF import: layers as underlay, layer → element mapping
@@ -482,7 +482,7 @@ Then it is seen in 3D in London's midsummer evening sun at 19:30, and at 22:00 w
 - Exports: glTF, OBJ, PNG render, PDF floor plan
 - Onboarding, sample projects, crash reporting, analytics (privacy-respecting)
 
-**Demo:** take a real floor-plan photo, trace it into a full 3D house, furnish and export in under 10 minutes.
+**Demo:** take a real floor-plan photo, trace it into a full 3D house, furnish and export in under 10 minutes. See [the demo run](#demo-run--2026-12-12).
 
 Slices, in order: 1 image and PDF underlays with calibration and tracing; 2 DXF import; 3 imported models (glTF/GLB, OBJ, FBX, STL) as furniture or reference, with user HDRI skies; 4 exports (glTF, OBJ, PNG render, PDF plan); 5 onboarding, sample projects, crash reporting and analytics; a design pass; then the demo run.
 
@@ -736,6 +736,73 @@ Checked by eye in the built-in browser at 1440 × 900 and 800 × 500, dark and l
 - The Export dialog, material picker, furniture catalog and Sun and sky panels took the new tokens, but their layout wasn't reworked.
 - Tooltips are still the browser's own, and some choices still carry long ones (the Sun and sky light choices, roof and stair shapes, the wall's line, the underlay steps).
 - Not checked in Safari or Firefox, or at 1920 × 1080.
+
+### Demo run ✔ (2026-12-12)
+
+The M3 demo, driven in the built-in browser on WebGPU. The plan is a real one: Plan No. 7048 from a 1950 USDA booklet of farmhouse plans, a public-domain scan, 2746 × 3568 px, with the plan in one corner of the page ([fixtures](../apps/web/e2e/fixtures/README.md)). It is imported, scaled from its 28' front, and traced into:
+
+- 11 walls: an L-shaped timber-frame outline of six walls, and five stud partitions;
+- four rooms named from the plan: a living room open to the kitchen and hall, a bath and two bedrooms, about 80 m² in all;
+- 5 doors and 13 windows where the plan has them;
+- a gable roof;
+- 31 pieces of furniture: a kitchen run of five, a dining table for four, a living room, a bathroom and two bedrooms, and a ceiling light in each room.
+
+Then it is seen in 3D and exported as a PDF plan, a PNG render, a GLB and an OBJ zip.
+
+- **Time:** not a clean timing.
+  - Claude drove for about 30 minutes in two stretches. Most of the first went on finding why traced partitions didn't join the walls they ran to (the fixes below), with a break between.
+  - Scripted as an e2e test (`e2e/demo-m3.spec.ts`), it takes 149 actions from opening the scan to the last export.
+  - At 4 to 6 seconds an action, a person who knows the tools would take 10 to 15 minutes, so the 10-minute target is met only at the quick end. Most actions are single clicks with a tool already chosen (13 windows, 31 pieces); the slow ones are finding each piece in the catalog. Not yet timed with a person.
+- **Fixed from the run** (and while scripting it):
+  - Near a junction, a traced corner took the middle of the ink across both walls; the kitchen wall came out 113 mm off its ink. A trace now runs from the narrowest cross-section near the pointer, which is the wall's own.
+  - A wall's middle was measured from wherever in a pixel the pointer fell, so it could be half a pixel off (a few millimetres at this scale). Cross-sections are now measured from pixel centres.
+  - The page is scanned about 0.3° askew, so traced walls came out a little off square. A traced corner within 3° of the drawing's axes from the last corner is squared up onto them, and lines up with corners already drawn.
+  - Partitions traced up to a wall stopped short of it or ran past it, so the rooms either side didn't close. Now:
+    - a traced corner beside a drawn wall moves along the traced wall onto it, within half the two walls' thickness;
+    - where the traced wall's line meets a drawn wall is offered as a corner, even where the ink stops short;
+    - with a direction locked, its meeting with the traced wall wins over a wall end or jamb in the ink just beside the line (every door leaves two);
+    - a wall drawn across free ends just short of it or just past it moves them onto itself, so they join it in a T with no gap or stub (`endsWithin`).
+  - Set scale snapped to the corner of the walls' centrelines, but plans give overall sizes to outside faces, so the scale came out about 2% short. Set scale now offers the traced walls' face corners ("Plan face corner").
+  - After Set scale the underlay stayed selected, and the wall tool showed its panel rather than the settings for new walls. Choosing any tool but select or the underlay tool now clears the selection; doors, windows, paint and furniture already did.
+- **Left as is,** for later:
+  - The scan is about 3% short from front to back; an underlay has one scale for both directions.
+  - Zoom to fit (F) frames the whole page, not the plan in its corner. Cropping an underlay is still to come (slice 1).
+  - In 3D the page's plane dwarfs the house until the underlay is hidden.
+  - The snap label shows the traced wall's thickness, but new walls take their type's; nothing offers the traced thickness.
+  - After Set scale, dragging the selected underlay moves it rather than panning the plan; Escape first.
+  - Ceiling lights snap to a room's centre only within reach, so in a long open-plan room a light hangs where it's clicked.
+  - Nothing stops a piece of furniture standing in front of a door.
+
+**Verified:** 668 unit tests (449 in the editor) and every Playwright test in Chrome (44; the 3 that write samples skip without `WRITE_SAMPLES`).
+
+- 10 new unit tests:
+  - squaring a traced corner onto the drawing's axes;
+  - joining a traced wall onto a drawn wall its ink stops short of;
+  - where a traced wall meets a drawn wall under the pointer;
+  - the locked direction winning over an end or jamb beside the line;
+  - face corners for Set scale, and where two walls' faces meet;
+  - a traced corner to a tenth of a pixel wherever in a pixel the pointer is;
+  - three for `endsWithin`: ends just past and just short, and the ends it leaves.
+- 2 new Playwright tests:
+  - The M3 demo. It checks:
+    - the scale from the 28' front;
+    - every traced wall square, and four rooms;
+    - 11 walls, 5 doors, 13 windows, a roof, 31 pieces and 61 objects;
+    - the PDF's words, the PNG's signature, the GLB's level and element names with nothing from the scan, and the OBJ zip's files and roof;
+    - everything, the scan included, kept over a reload.
+  - A wall drawn across partitions that stop 30 mm short of it or run 30 mm past it joins both, making four rooms.
+- The M1 and M2 demos still pass with 118 and 151 actions.
+- Checked by eye in the built-in browser on WebGPU, dark theme:
+  - the traced plan over the scan;
+  - the furnished plan;
+  - the house in 3D;
+  - the Export dialog's PDF settings (one A3 page at 1:50).
+
+  The exports themselves were made by the e2e test, not downloaded in the browser.
+
+**Not verified:** a timed run by a person; a phone photo of a plan (perspective, uneven light) rather than a clean scan; the exported files opened in other apps (the test reads their contents); the WebGL2 fallback, Safari and Firefox.
+
+**Next:** the private beta, then M4.
 
 ## M4: Import v2, automatic recognition (the differentiator)
 

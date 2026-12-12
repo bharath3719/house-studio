@@ -236,8 +236,11 @@ function longest(runs: readonly number[], allowed: (angle: number) => boolean = 
 
 /** Ink across a band at `p`: its width and the middle of the cross-section. */
 function crossSection(map: InkMap, p: Vec2, normal: Vec2, max: number): { width: number; middle: Vec2 } {
-  const [a, b] = runBoth(map, p, normal, max, 0);
-  return { width: a + b, middle: add(p, scale(normal, (a - b) / 2)) };
+  // From the middle of p's pixel: runs count whole pixels, so from anywhere else in it the middle would
+  // come out up to half a pixel off, by where in the pixel p fell.
+  const c: Vec2 = [Math.floor(p[0]) + 0.5, Math.floor(p[1]) + 0.5];
+  const [a, b] = runBoth(map, c, normal, max, 0);
+  return { width: a + b, middle: add(c, scale(normal, (a - b) / 2)) };
 }
 
 function median(values: number[]): number {
@@ -276,9 +279,7 @@ function fitLine(points: readonly Vec2[], fallback: Vec2): { point: Vec2; dir: V
 function fitBand(map: InkMap, seed: Vec2, angle: number, maxThickness: number): Band | null {
   let dir = unit(angle);
   const normal = perp(dir);
-  // Run from the middle of the seed's cross-section when it has one, not along the band's ragged edge.
-  const own = crossSection(map, seed, normal, maxThickness * 2);
-  const start = own.width <= maxThickness * 1.5 ? own.middle : seed;
+  const start = bandMiddle(map, seed, dir, maxThickness);
   const [ahead, behind] = runBoth(map, start, dir, MAX_RUN, 2);
   const span = ahead + behind;
   if (span < MIN_BAND) return null;
@@ -312,6 +313,30 @@ function fitBand(map: InkMap, seed: Vec2, angle: number, maxThickness: number): 
     ends: [add(centre, scale(dir, -back)), add(centre, scale(dir, fwd))],
     hollow: false,
   };
+}
+
+/** How far along a band, each way, {@link bandMiddle} looks for a clean cross-section, px. */
+const MIDDLE_OFFSETS = [0, 3, -3, 6, -6, 12, -12, 24, -24];
+
+/**
+ * Where to run along a band from: the middle of the narrowest cross-section at or near the seed along
+ * `dir`, not along the band's ragged edge. Where the seed stands in a corner or a junction, its own
+ * cross-section runs on into the other wall, and its middle would be in that wall; a little way along,
+ * the band is only as wide as itself. The seed itself when no cross-section is a band's.
+ */
+function bandMiddle(map: InkMap, seed: Vec2, dir: Vec2, maxThickness: number): Vec2 {
+  const normal = perp(dir);
+  let best: { width: number; middle: Vec2 } | null = null;
+  for (const t of MIDDLE_OFFSETS) {
+    const q = add(seed, scale(dir, t));
+    if (!isInk(map, q)) continue;
+    const cs = crossSection(map, q, normal, maxThickness * 2);
+    if (cs.width > maxThickness * 1.5) continue;
+    if (!best || cs.width < best.width) best = cs;
+  }
+  if (!best) return seed;
+  // Back across from the seed's place along the band, so the run starts beside it.
+  return add(seed, scale(normal, dot(sub(best.middle, seed), normal)));
 }
 
 /** How far a point is from a band's centreline, across it. */

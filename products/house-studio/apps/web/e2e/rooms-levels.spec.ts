@@ -141,6 +141,40 @@ test("a wall drawn across another joins it, so rooms form on both sides", async 
   await expect(labels).toHaveCount(4);
 });
 
+test("a wall drawn across free ends just short of it or just past it joins them", async ({ page }) => {
+  await openEditor(page);
+  const labels = page.getByTestId("room-label");
+
+  // Partitions that run 30 mm past where the next wall goes, or stop 30 mm short, as traced walls often do.
+  await drawWalls(page, [0, 0, 0], ["6000<0", "4000<90", "6000<180", "4000<270"]);
+  await drawWalls(page, [2000, 0, 0], ["2030<90"]);
+  await page.keyboard.press("Escape");
+  await drawWalls(page, [4000, 0, 0], ["1970<90"]);
+  await page.keyboard.press("Escape");
+  await expect(labels).toHaveCount(1);
+
+  // The wall across them ends both on itself: four rooms, and no stub or gap to split it at.
+  await drawWalls(page, [0, 2000, 0], ["6000<0"]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("entity-count")).toHaveText("7 objects");
+  await expect(labels).toHaveCount(4);
+  const partitions = (
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          houseStudioTest: { walls(): { start: [number, number]; end: [number, number] }[] };
+        }
+      ).houseStudioTest.walls(),
+    )
+  ).filter((w) => Math.abs(w.start[0] - w.end[0]) < 1e-6 && w.start[0] > 1 && w.start[0] < 5999);
+  expect(partitions.map((w) => w.end.map(Math.round))).toEqual(
+    expect.arrayContaining([
+      [2000, 2000],
+      [4000, 2000],
+    ]),
+  );
+});
+
 test("levels: draw on a new level, switch between levels, restack, delete and undo", async ({ page }) => {
   await openEditor(page);
   const count = page.getByTestId("entity-count");

@@ -119,6 +119,18 @@ describe("tracing walls", () => {
     }
   });
 
+  it("finds a corner to a tenth of a pixel wherever in a pixel the pointer is", () => {
+    const m = map(600, 700, [horizontal, band([490, 200], [490, 600], 20)]);
+    for (const p of [
+      [478.1, 208.1],
+      [478.5, 208.5],
+      [478.9, 208.9],
+      [478.3, 207.7],
+      [492.8, 212.2],
+    ] as Vec2[])
+      near(traceAt(m, p, OPTIONS)!.point, [490, 210], 0.1);
+  });
+
   it("snaps to a T junction on the band it meets", () => {
     const m = map(600, 700, [horizontal, band([300, 220], [300, 600], 20)]);
     const hit = traceAt(m, [302, 236], OPTIONS)!;

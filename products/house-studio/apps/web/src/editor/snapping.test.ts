@@ -1,7 +1,7 @@
 import type { Vec2 } from "@keystone/geometry";
 import { describe, expect, it } from "vitest";
 import { createWall } from "../domain/schema";
-import { SNAP_PX, snapPoint, type SnapInput, type TraceSnap } from "./snapping";
+import { faceCorners, SNAP_PX, snapPoint, type SnapInput, type TraceSnap } from "./snapping";
 
 /** A top-down view at 10 mm per pixel, y up in plan and down on screen. Height is ignored. */
 const MM_PER_PX = 10;
@@ -176,6 +176,45 @@ describe("snapPoint", () => {
       });
     });
 
+    it("offers the corners of the traced walls' faces for Set scale, where plans are dimensioned", () => {
+      // Without faces, the centreline corner; with them, the outside corner under the pointer.
+      expect(snapPoint(input([6105, 2110], { trace }))).toMatchObject({
+        point: [6000, 2000],
+        label: "Plan corner",
+      });
+      expect(snapPoint(input([6105, 2110], { trace, faces: true }))).toMatchObject({
+        point: [6115, 2115],
+        kind: "trace",
+        label: "Plan face corner",
+      });
+      // The pointer on the corner itself still gets it.
+      expect(snapPoint(input([6000, 2000], { trace, faces: true }))).toMatchObject({ point: [6000, 2000] });
+    });
+
+    it("finds where two walls' faces meet, for each wall's own thickness", () => {
+      const corners = faceCorners(
+        [
+          [0, 0],
+          [4000, 0],
+        ],
+        200,
+        [
+          [4000, 0],
+          [4000, 3000],
+        ],
+        100,
+      );
+      expect(corners.map(([x, y]) => [Math.round(x), Math.round(y)])).toEqual(
+        expect.arrayContaining([
+          [3950, 100],
+          [4050, 100],
+          [3950, -100],
+          [4050, -100],
+        ]),
+      );
+      expect(corners).toHaveLength(4);
+    });
+
     it("lets walls already drawn win over the underlay", () => {
       const drawn = [createWall({ id: "c", start: [1000, 2000], end: [3000, 2000] })];
       expect(snapPoint(input([3040, 2030], { trace, walls: drawn }))).toMatchObject({
@@ -191,9 +230,62 @@ describe("snapPoint", () => {
         point: [6000, 2003],
         kind: "trace",
       });
-      // One further away than half the traced thickness doesn't move it.
-      const away = [createWall({ id: "d", start: [4000, 2200], end: [9000, 2200] })];
+      // One whose face is further away than half the traced thickness doesn't move it.
+      const away = [createWall({ id: "d", start: [4000, 2300], end: [9000, 2300], thickness: 100 })];
       expect(snapPoint(input([5950, 2040], { trace, walls: away }))).toMatchObject({ point: [6000, 2000] });
+    });
+
+    it("squares a traced corner up onto the drawing direction within 3° of it", () => {
+      // From 50 mm below the traced wall's line, 5 m back: 0.6° off level, as a scan a touch askew gives.
+      const result = snapPoint(input([5950, 2040], { trace, anchor: [1000, 1950] }));
+      expect(result).toMatchObject({ point: [6000, 1950], kind: "trace", label: "Plan corner" });
+      expect(result!.guides).toContainEqual({ from: [1000, 1950], to: [6000, 1950], kind: "ray" });
+      // And along it into line with an earlier corner 5 m below that it all but lines up with, so the wall
+      // closing a room is square too.
+      const lined = snapPoint(input([5950, 2040], { trace, anchor: [1000, 1950], points: [[6030, -3000]] }));
+      expect(lined).toMatchObject({ point: [6030, 1950], kind: "trace" });
+      expect(lined!.guides).toContainEqual({ from: [6030, -3000], to: [6030, 1950], kind: "align" });
+      // 300 mm over 5 m is 3.4°: a wall meant to slope, left where it was traced.
+      expect(snapPoint(input([5950, 2040], { trace, anchor: [1000, 1700] }))).toMatchObject({
+        point: [6000, 2000],
+      });
+    });
+
+    it("joins a traced wall onto a wall already drawn that its ink stops short of, along its own line", () => {
+      // A wall drawn across the traced one's end, its centreline 60 mm on: the ink stops at its face.
+      const across = [createWall({ id: "e", start: [6060, -1000], end: [6060, 5000], thickness: 100 })];
+      expect(snapPoint(input([5950, 2040], { trace, walls: across }))).toMatchObject({
+        point: [6060, 2000],
+        kind: "trace",
+      });
+    });
+
+    it("offers where a traced wall meets a wall already drawn, under the pointer", () => {
+      const across = [createWall({ id: "e", start: [4000, -1000], end: [4000, 4000], thickness: 100 })];
+      expect(snapPoint(input([4010, 2030], { trace, walls: across }))).toMatchObject({
+        point: [4000, 2000],
+        kind: "trace",
+        label: "Plan corner",
+      });
+    });
+
+    it("prefers the locked direction meeting a traced wall to a wall end in the ink just off it", () => {
+      // A door's jamb leaves the traced wall ending, or turning, 100 mm short of the line being drawn, 3.8° off it.
+      for (const kind of ["end", "corner"] as const) {
+        const jamb = (): TraceSnap => ({
+          point: [5900, 2000],
+          kind,
+          line: [
+            [1000, 2000],
+            [5900, 2000],
+          ],
+          thickness: 100,
+        });
+        expect(snapPoint(input([6000, 2010], { trace: jamb, anchor: [6000, 3500] }))).toMatchObject({
+          point: [6000, 2000],
+          kind: "trace",
+        });
+      }
     });
 
     it("meets the traced centreline along the locked direction", () => {

@@ -48,6 +48,8 @@ export interface TraceSnap {
   thickness?: number;
   /** For a corner or crossing, the other wall or line. */
   other?: readonly [Vec2, Vec2];
+  /** For a corner, the other wall's thickness, mm. */
+  otherThickness?: number;
 }
 
 const TRACE_LABELS: Record<TraceSnap["kind"], string> = {
@@ -97,6 +99,11 @@ export interface SnapInput {
   free?: boolean;
   /** Walls drawn in underlays near a plan point, within a radius (mm), if tracing. */
   trace?: (point: Vec2, radius: number) => TraceSnap | null;
+  /**
+   * Offer the corners of traced walls' faces too, not only of their centrelines: plans are dimensioned to
+   * outside faces, so Set scale needs them.
+   */
+  faces?: boolean;
 }
 
 const AXIS_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315].map((d) => (d * Math.PI) / 180);
@@ -195,14 +202,27 @@ export function snapPoint(input: SnapInput): SnapResult | null {
     const label = TRACE_LABELS[traced.kind];
     const { thickness } = traced;
     const along = traced.kind === "centre" || traced.kind === "line";
+    const near = (a: Vec2, b: Vec2) => screenDistance(toScreen(a, 0), toScreen(b, 0)) <= SNAP_PX.align;
+    /** A traced corner or end too far off every axis from the anchor to be squared onto one. */
+    let offAxis = false;
     if (!constrain && !along) {
-      // Linework points are exact: only traced walls are nudged onto walls already drawn.
-      const point = thickness !== undefined ? ontoWalls(traced.point, walls, thickness / 2) : traced.point;
+      // Linework points are exact: only traced walls are squared up and nudged onto walls already drawn.
+      const square = thickness !== undefined ? squareUp(traced.point, anchor, refPoints, near) : null;
+      offAxis = thickness !== undefined && anchor !== null && !square;
+      const point =
+        thickness !== undefined
+          ? ontoWalls(
+              square?.point ?? traced.point,
+              square ? [anchor!, square.point] : traced.line,
+              walls,
+              thickness / 2,
+            )
+          : traced.point;
       offer({
         point,
         kind: "trace",
         label,
-        guides,
+        guides: square ? [...guides, { from: anchor!, to: point, kind: "ray" }, ...square.guides] : guides,
         priority: 1,
         ...(thickness !== undefined ? { thickness } : {}),
       });
@@ -216,22 +236,60 @@ export function snapPoint(input: SnapInput): SnapResult | null {
         ...(thickness !== undefined ? { thickness } : {}),
       });
     }
-    // The locked direction meeting the traced wall's centreline.
+    // The corners of the traced walls' faces around a corner.
+    if (!constrain && input.faces && traced.kind === "corner" && traced.other && thickness !== undefined) {
+      for (const point of faceCorners(
+        traced.line,
+        thickness,
+        traced.other,
+        traced.otherThickness ?? thickness,
+      ))
+        offer({ point, kind: "trace", label: "Plan face corner", guides, priority: 1, thickness });
+    }
+    // Where the traced wall meets a wall already drawn: the join a wall traced up to it should make, even
+    // where the drawing's ink stops short of that wall or runs on past it.
+    if (!constrain && thickness !== undefined) {
+      const [a, b] = traced.line;
+      for (const w of walls) {
+        const hit = intersectLines(a, sub(b, a), w.start, sub(w.end, w.start));
+        if (!hit || hit.t < 0 || hit.t > 1) continue;
+        let point = hit.point;
+        // Squared up from the anchor along the wall, as a traced corner is.
+        const dir = anchor ? nearAxis(sub(point, anchor)) : null;
+        const squared = dir && intersectLines(anchor!, dir, w.start, sub(w.end, w.start));
+        if (squared && squared.s > 0 && squared.t >= 0 && squared.t <= 1) point = squared.point;
+        const px = screenDistance(toScreen(point, 0), cursor);
+        if (px <= SNAP_PX.trace)
+          offer({ point, kind: "trace", label: TRACE_LABELS.corner, guides, priority: 1, px, thickness });
+      }
+    }
+    // The locked direction meeting the traced wall's centreline, lined up and put onto walls already drawn
+    // as a traced corner is. Beside a traced corner or end off the line being drawn it ranks with that, so
+    // the nearer wins: in a scan, every door leaves wall ends and jambs in the ink just off that line.
     if (anchor && ray) {
       const [a, b] = traced.line;
       const hit = intersectLines(anchor, ray.dir, a, sub(b, a));
-      if (hit && hit.s > 0) {
-        const px = screenDistance(toScreen(hit.point, 0), cursor);
-        if (px <= SNAP_PX.trace)
-          offer({
-            point: hit.point,
-            kind: "trace",
-            label: TRACE_LABELS[thickness !== undefined ? "centre" : "line"],
-            guides: [...guides, { from: anchor, to: hit.point, kind: "ray" }],
-            priority: 2,
-            px,
-            ...(thickness !== undefined ? { thickness } : {}),
-          });
+      if (hit && hit.s > 0 && screenDistance(toScreen(hit.point, 0), cursor) <= SNAP_PX.trace) {
+        let point = hit.point;
+        const lined: SnapGuide[] = [];
+        if (thickness !== undefined && !constrain) {
+          const square = squareUp(hit.point, anchor, refPoints, near);
+          if (square) lined.push(...square.guides);
+          point = ontoWalls(
+            square?.point ?? hit.point,
+            [anchor, square?.point ?? hit.point],
+            walls,
+            thickness / 2,
+          );
+        }
+        offer({
+          point,
+          kind: "trace",
+          label: TRACE_LABELS[thickness !== undefined ? "centre" : "line"],
+          guides: [...guides, { from: anchor, to: point, kind: "ray" }, ...lined],
+          priority: offAxis ? 1 : 2,
+          ...(thickness !== undefined ? { thickness } : {}),
+        });
       }
     }
   }
@@ -341,21 +399,122 @@ export function snapPoint(input: SnapInput): SnapResult | null {
   };
 }
 
+/** How far off a 0/45/90° direction from the anchor a traced point may be and still be squared up onto it. */
+const SQUARE_TOLERANCE = (3 * Math.PI) / 180;
+
 /**
- * A traced corner or end moved onto the nearest wall already drawn within `reach` mm (half the traced
- * thickness): a drawing's walls are never quite where earlier traced walls put them, and a new wall
- * only joins one it ends on exactly.
+ * A traced corner or end within {@link SQUARE_TOLERANCE} of a 0/45/90° direction from the anchor, moved
+ * onto that direction, and along it into line with another point (an earlier corner of the chain, a wall
+ * end) that it is as nearly in line with, if that moves it no further than the alignment snap reaches. A scan or photo is never quite square, and a picture
+ * straightened by eye is still a fraction of a degree out, so walls traced corner to corner would come out
+ * a little skewed, and the wall closing a room most of all. Where a
+ * wall ends against a window drawn as thin lines, its traced end can be a wall's thickness out too.
  */
-function ontoWalls(point: Vec2, walls: readonly WallEntity[], reach: number): Vec2 {
+function squareUp(
+  point: Vec2,
+  anchor: Vec2 | null,
+  refs: readonly Vec2[],
+  near: (a: Vec2, b: Vec2) => boolean,
+): { point: Vec2; guides: SnapGuide[] } | null {
+  if (!anchor) return null;
+  const dir = nearAxis(sub(point, anchor));
+  if (!dir) return null;
+  const far = add(anchor, scale(dir, dot(sub(point, anchor), dir)));
+  // Exactly in line with the anchor along a vertical or horizontal.
+  const onRay: Vec2 = [
+    Math.abs(dir[0]) < 1e-9 ? anchor[0] : far[0],
+    Math.abs(dir[1]) < 1e-9 ? anchor[1] : far[1],
+  ];
+  let best: { point: Vec2; guides: SnapGuide[]; moved: number } | null = null;
+  for (const r of refs) {
+    if (distance(r, anchor) < 1 || distance(r, onRay) < 1) continue;
+    const towards = nearAxis(sub(r, onRay));
+    if (!towards || Math.abs(dot(towards, dir)) > 0.99) continue;
+    const hit = intersectLines(anchor, dir, r, towards);
+    if (!hit || hit.s <= 0) continue;
+    const moved = distance(hit.point, onRay);
+    if (!near(hit.point, onRay)) continue;
+    // In line with it exactly, along a vertical or horizontal.
+    const lined: Vec2 = [
+      Math.abs(towards[0]) < 1e-9 ? r[0] : hit.point[0],
+      Math.abs(towards[1]) < 1e-9 ? r[1] : hit.point[1],
+    ];
+    if (!best || moved < best.moved)
+      best = { point: lined, guides: [{ from: r, to: lined, kind: "align" }], moved };
+  }
+  return best ?? { point: onRay, guides: [] };
+}
+
+/** The 0/45/90° direction within {@link SQUARE_TOLERANCE} of a vector, if any. */
+function nearAxis(v: Vec2): Vec2 | null {
+  for (const angle of AXIS_ANGLES) {
+    const dir = fromAngle(angle);
+    const along = dot(v, dir);
+    if (along <= 0) continue;
+    const across = v[0] * dir[1] - v[1] * dir[0];
+    if (Math.abs(Math.atan2(across, along)) <= SQUARE_TOLERANCE) return dir;
+  }
+  return null;
+}
+
+/**
+ * A traced corner or end moved onto the nearest wall already drawn that it stands within: within half
+ * the traced thickness of that wall's faces. A drawing's walls are never quite where earlier traced walls
+ * put them, and a new wall only joins one it ends on exactly. It moves along `line` (the traced wall, or
+ * the direction it was squared up to) where that meets the wall, so the new wall keeps its direction.
+ */
+function ontoWalls(
+  point: Vec2,
+  line: readonly [Vec2, Vec2],
+  walls: readonly WallEntity[],
+  halfThickness: number,
+): Vec2 {
   let best: { point: Vec2; distance: number } | null = null;
   for (const w of walls) {
-    const hit = closestPointOnSegment(point, w.start, w.end);
-    if (hit.distance <= reach && (!best || hit.distance < best.distance)) best = hit;
+    const near = closestPointOnSegment(point, w.start, w.end);
+    const reach = halfThickness + w.thickness / 2;
+    if (near.distance > reach) continue;
+    const hit = intersectLines(line[0], sub(line[1], line[0]), w.start, sub(w.end, w.start));
+    const onto =
+      hit && hit.t >= 0 && hit.t <= 1 && distance(hit.point, point) <= reach ? hit.point : near.point;
+    const moved = distance(onto, point);
+    if (!best || moved < best.distance) best = { point: onto, distance: moved };
   }
   return best ? best.point : point;
 }
 
 /** The underlay wall near the pointer, looked for within {@link SNAP_PX.trace} screen pixels of it. */
+/**
+ * The four corners where the faces of two crossing walls meet, given their centrelines and thicknesses:
+ * the inside and outside corners of an L, the corners either side of a T or a cross.
+ */
+export function faceCorners(
+  a: readonly [Vec2, Vec2],
+  thicknessA: number,
+  b: readonly [Vec2, Vec2],
+  thicknessB: number,
+): Vec2[] {
+  const da = sub(a[1], a[0]);
+  const db = sub(b[1], b[0]);
+  const la = Math.hypot(da[0], da[1]);
+  const lb = Math.hypot(db[0], db[1]);
+  if (!(la > 0) || !(lb > 0)) return [];
+  const na: Vec2 = [-da[1] / la, da[0] / la];
+  const nb: Vec2 = [-db[1] / lb, db[0] / lb];
+  const corners: Vec2[] = [];
+  for (const sa of [1, -1])
+    for (const sb of [1, -1]) {
+      const hit = intersectLines(
+        add(a[0], scale(na, (sa * thicknessA) / 2)),
+        da,
+        add(b[0], scale(nb, (sb * thicknessB) / 2)),
+        db,
+      );
+      if (hit) corners.push(hit.point);
+    }
+  return corners;
+}
+
 function traceNear(input: SnapInput, ground: Vec2): TraceSnap | null {
   const here = input.toScreen(ground, 0);
   const across = Math.hypot(

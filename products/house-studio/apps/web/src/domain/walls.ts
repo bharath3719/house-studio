@@ -64,6 +64,56 @@ export function crossingsAlong(
   return found.filter((d, i) => i === 0 || d - found[i - 1]! > tolerance);
 }
 
+/** A wall end to move, and where to. */
+export interface EndMove {
+  readonly id: string;
+  readonly end: Endpoint;
+  readonly to: Vec2;
+}
+
+/**
+ * Free ends of other walls inside a new wall from `start` to `end`: within `reach` (half its thickness) of
+ * its reference line, whether they stop just short of it or poke just past it. Each moves along its own
+ * wall onto that line, so it ends on the new wall in a T join. Traced walls are never quite where the next
+ * one is drawn, and a gap or a stub left there would keep the rooms either side from closing. Ends other
+ * walls meet stay put, and so do walls parallel to the new one or shorter than twice the reach.
+ */
+export function endsWithin(start: Vec2, end: Vec2, walls: readonly WallEntity[], reach: number): EndMove[] {
+  const moves: EndMove[] = [];
+  for (const wall of walls) {
+    const length = wallLength(wall);
+    if (length <= 2 * reach) continue;
+    const hit = intersectLines(wall.start, sub(wall.end, wall.start), start, sub(end, start));
+    // Parallel to the new wall, or meeting its line beyond its ends.
+    if (!hit || hit.t < 0 || hit.t > 1) continue;
+    for (const [which, at] of [
+      ["start", 0],
+      ["end", 1],
+    ] as const) {
+      // How far the end is from the new wall's line, along its own wall.
+      const off = Math.abs(hit.s - at) * length;
+      if (off <= JOIN_TOLERANCE || off > reach) continue;
+      const tip = wall[which];
+      const met = walls.some(
+        (w) => w.id !== wall.id && closestPointOnSegment(tip, w.start, w.end).distance <= JOIN_TOLERANCE,
+      );
+      if (!met)
+        moves.push({ id: wall.id, end: which, to: exactly(hit.point, [wall.start, wall.end], [start, end]) });
+    }
+  }
+  return moves;
+}
+
+/** A point where lines cross, with a coordinate copied exactly from any of them that's vertical or horizontal. */
+function exactly(point: Vec2, ...lines: (readonly [Vec2, Vec2])[]): Vec2 {
+  let [x, y] = point;
+  for (const [p, q] of lines) {
+    if (Math.abs(p[0] - q[0]) < 1e-9) x = p[0];
+    if (Math.abs(p[1] - q[1]) < 1e-9) y = p[1];
+  }
+  return [x, y];
+}
+
 /** Distances from the reference line to the wall's left and right faces (looking from start to end). */
 export function wallOffsets(wall: Pick<WallEntity, "thickness" | "justify">): {
   left: number;

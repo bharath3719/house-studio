@@ -1265,9 +1265,9 @@ export class Editor {
     if (this.tool.id === id) return;
     this.tool.deactivate?.();
     this.tool = this.tools[id];
-    // Placing openings or furniture, or painting, shows the tool's settings, not whatever was selected.
-    if (id === "door" || id === "window" || id === "paint" || id === "furniture")
-      this.setSelection([], false);
+    // A tool that adds or paints things shows its own settings, not whatever was selected. Set scale and
+    // the other underlay steps work on the selected underlay.
+    if (id !== "select" && id !== "underlay") this.setSelection([], false);
     // Roofs being added should be seen.
     if (id === "roof" && !this.showRoofs) this.toggleRoofs();
     this.tool.activate?.();
@@ -1377,6 +1377,8 @@ export class Editor {
       anchor?: Vec2 | null;
       /** Snap to walls drawn in the shown underlays too (ADR 0010). */
       trace?: boolean;
+      /** With `trace`, the corners of traced walls' faces too (Set scale). */
+      faces?: boolean;
     },
   ): SnapResult | null {
     const view = this.view;
@@ -1396,6 +1398,7 @@ export class Editor {
       constrain: p.shift,
       free: p.alt,
       ...(traceable ? { trace: (point: Vec2, radius: number) => this.traceUnderlays(point, radius) } : {}),
+      faces: options.faces,
     });
     if (result?.kind === "trace" && result.thickness !== undefined && result.label)
       return { ...result, label: `${result.label} · ${formatLength(result.thickness, this.units)}` };
@@ -1442,7 +1445,12 @@ export class Editor {
         kind: hit.kind,
         line: [toPlan(band!.ends[0]), toPlan(band!.ends[1])],
         thickness: band!.thickness * k,
-        ...(other ? { other: [toPlan(other.ends[0]), toPlan(other.ends[1])] as const } : {}),
+        ...(other
+          ? {
+              other: [toPlan(other.ends[0]), toPlan(other.ends[1])] as const,
+              otherThickness: other.thickness * k,
+            }
+          : {}),
       };
     }
     return null;
