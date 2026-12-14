@@ -1,0 +1,63 @@
+{
+  "name": "USDA Plan No. 7049 (1950)",
+  "picture": "usda-plan-7049.jpg",
+  "about": "The basic house of Plan No. 7049 as a person would model it, read by eye from the scan: centrelines in the scan's pixels (x right, y down), with the doors and windows in them, each from and to along the wall's main axis. The page is turned about 0.7°, so walls slope a little. The bedroom wing drawn in thin and dashed lines above it is a future extension, not walls to make. Places in 'ignore' hold closet fronts, the chimney and the heater closet.",
+  "scale": { "from": [161, 1031], "to": [1284, 1018], "mm": 9144 },
+  "walls": [
+    {
+      "id": "back",
+      "from": [169, 1031],
+      "to": [1274, 1018],
+      "openings": [
+        { "kind": "door", "at": [262, 372] },
+        { "kind": "window", "at": [523, 643] },
+        { "kind": "door", "at": [710, 820] }
+      ]
+    },
+    {
+      "id": "right",
+      "from": [1274, 1018],
+      "to": [1280, 1588],
+      "openings": [
+        { "kind": "window", "at": [1262, 1369] },
+        { "kind": "window", "at": [1384, 1491] }
+      ]
+    },
+    {
+      "id": "front",
+      "from": [176, 1601],
+      "to": [1280, 1588],
+      "openings": [
+        { "kind": "window", "at": [349, 458] },
+        { "kind": "window", "at": [473, 582] },
+        { "kind": "door", "at": [713, 827] },
+        { "kind": "window", "at": [842, 902] }
+      ]
+    },
+    {
+      "id": "left",
+      "from": [169, 1031],
+      "to": [176, 1601],
+      "openings": [{ "kind": "door", "at": [1377, 1498] }]
+    },
+    { "id": "broom closet", "from": [171, 1175], "to": [245, 1174], "openings": [] },
+    { "id": "kitchen and bath", "from": [484, 1027], "to": [487, 1315], "openings": [] },
+    { "id": "bath, front", "from": [487, 1315], "to": [690, 1313], "openings": [] },
+    {
+      "id": "bath and entry",
+      "from": [687, 1025],
+      "to": [690, 1230],
+      "openings": [{ "kind": "door", "at": [1048, 1129] }]
+    },
+    { "id": "closet, side", "from": [845, 1147], "to": [846, 1229], "openings": [] },
+    { "id": "closet and heater", "from": [690, 1230], "to": [846, 1229], "openings": [] },
+    { "id": "linen closet, back", "from": [610, 1446], "to": [692, 1446], "openings": [] },
+    { "id": "linen closet, side", "from": [692, 1446], "to": [694, 1594], "openings": [] }
+  ],
+  "ignore": [
+    { "what": "broom closet front", "box": [230, 1040, 260, 1168] },
+    { "what": "closet front", "box": [695, 1136, 840, 1160] },
+    { "what": "chimney and heater closet", "box": [680, 1222, 862, 1325] },
+    { "what": "linen closet fronts", "box": [598, 1452, 625, 1590] }
+  ]
+}

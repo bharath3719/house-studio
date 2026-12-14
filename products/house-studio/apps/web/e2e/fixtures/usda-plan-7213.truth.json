@@ -1,0 +1,63 @@
+{
+  "name": "USDA Plan No. 7213 (1976)",
+  "picture": "usda-plan-7213.jpg",
+  "about": "The floor plan of Plan No. 7213 as a person would model it, read by eye from the scan (a working-drawing sheet reduced to 3000 px, with a foundation plan, an electrical plan whose walls are drawn solid, schedules and a legend beside it): walls drawn hollow, centrelines in the scan's pixels (x right, y down), with the doors and windows in them, each from and to along the wall's main axis. The front's casement windows are drawn with swings. The scale is the 41'-3\" overall dimension. The middle (closets with bi-fold doors, linen, folding partitions) is drawn too tightly to call wall by wall and is ignored, as are the storage room and patio under the carport roof.",
+  "scale": { "from": [706.8, 1558], "to": [2112.5, 1558], "mm": 12573 },
+  "walls": [
+    {
+      "id": "back",
+      "from": [711, 554],
+      "to": [2110, 554],
+      "openings": [
+        { "kind": "window", "at": [908, 1012] },
+        { "kind": "window", "at": [1398, 1503] },
+        { "kind": "window", "at": [1775, 1880] },
+        { "kind": "window", "at": [1887, 1985] }
+      ]
+    },
+    {
+      "id": "left",
+      "from": [711, 554],
+      "to": [711, 1365],
+      "openings": [
+        { "kind": "door", "at": [630, 730] },
+        { "kind": "window", "at": [1127, 1240] }
+      ]
+    },
+    {
+      "id": "front",
+      "from": [711, 1365],
+      "to": [2110, 1365],
+      "openings": [
+        { "kind": "window", "at": [777, 1117] },
+        { "kind": "door", "at": [1437, 1553] },
+        { "kind": "window", "at": [1747, 2027] }
+      ]
+    },
+    {
+      "id": "right",
+      "from": [2110, 554],
+      "to": [2110, 1365],
+      "openings": [
+        { "kind": "window", "at": [783, 893] },
+        { "kind": "window", "at": [1057, 1147] },
+        { "kind": "window", "at": [1153, 1233] }
+      ]
+    },
+    { "id": "kitchen and utility", "from": [1140, 554], "to": [1140, 800], "openings": [] },
+    { "id": "utility and bath", "from": [1318, 554], "to": [1318, 800], "openings": [] },
+    { "id": "bath and closet", "from": [1583, 554], "to": [1583, 800], "openings": [] },
+    { "id": "living room and hall", "from": [1050, 912], "to": [1410, 912], "openings": [] },
+    { "id": "living room and entry", "from": [1410, 912], "to": [1410, 1117], "openings": [] },
+    { "id": "entry, side", "from": [1410, 1287], "to": [1410, 1365], "openings": [] },
+    { "id": "between the bedrooms", "from": [1770, 942], "to": [2110, 942], "openings": [] },
+    { "id": "master bedroom, side", "from": [1665, 1150], "to": [1665, 1365], "openings": [] }
+  ],
+  "ignore": [
+    { "what": "bedroom closet front", "box": [1655, 560, 1700, 740] },
+    { "what": "closets, linen, folding partition and bedroom doors", "box": [1590, 780, 1780, 1180] },
+    { "what": "utility's folding partition", "box": [1150, 780, 1310, 815] },
+    { "what": "entry closets", "box": [1560, 1170, 1660, 1360] },
+    { "what": "storage room and patio under the carport roof", "box": [270, 300, 700, 1520] }
+  ]
+}

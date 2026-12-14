@@ -1,7 +1,14 @@
 import { distance, type Vec2 } from "@keystone/geometry";
 import { describe, expect, it } from "vitest";
 import { recognitionOptions } from "./planRecognition";
-import { recognizePicture, recognizePlan, UNSURE, type RecognizedWall } from "./recognition";
+import {
+  hollowWalls,
+  recognizePicture,
+  recognizePlan,
+  thickInk,
+  UNSURE,
+  type RecognizedWall,
+} from "./recognition";
 import type { InkMap } from "./trace";
 
 /**
@@ -171,6 +178,112 @@ describe("recognizePlan", () => {
 
   it("finds nothing on a page of lines and lettering", () => {
     expect(recognizePlan(draw(PLAN.slice(-17)), OPTIONS).walls).toEqual([]);
+  });
+});
+
+/**
+ * The same plan drawn hollow: each wall two 2 px faces, its thickness apart, capped where it stops at a door
+ * or a window. The window is two fine lines close together across its gap; the partition opens into the
+ * back and front walls (their inner faces stop either side of it).
+ */
+const HOLLOW: Shape[] = [
+  // Outer faces, all round.
+  rect(50, 50, 400, 52),
+  rect(520, 50, 650, 52),
+  rect(50, 448, 450, 450),
+  rect(540, 448, 650, 450),
+  rect(50, 50, 52, 450),
+  rect(648, 50, 650, 450),
+  // Inner faces, broken where the partition meets the back and front walls.
+  rect(63, 63, 347, 65),
+  rect(353, 63, 400, 65),
+  rect(520, 63, 637, 65),
+  rect(63, 435, 347, 437),
+  rect(353, 435, 450, 437),
+  rect(540, 435, 637, 437),
+  rect(63, 63, 65, 437),
+  rect(635, 63, 637, 437),
+  // Caps at the window's and the door's jambs.
+  rect(398, 50, 400, 65),
+  rect(520, 50, 522, 65),
+  rect(448, 435, 450, 450),
+  rect(540, 435, 542, 450),
+  // The window's frame and glass, and the front door.
+  line([400, 56], [520, 56]),
+  line([400, 59], [520, 59]),
+  arc([450, 435], 90, -90, 0),
+  line([450, 435], [450, 345]),
+  // The partition, faces at x 345 and 353, capped either side of its door.
+  rect(345, 65, 347, 200),
+  rect(353, 65, 355, 200),
+  rect(345, 280, 347, 435),
+  rect(353, 280, 355, 435),
+  rect(345, 198, 355, 200),
+  rect(345, 280, 355, 282),
+  arc([355, 200], 80, 0, 90),
+  line([355, 200], [435, 200]),
+];
+
+describe("hollowWalls", () => {
+  const map = draw([
+    ...HOLLOW,
+    // A dimension line drawn fine, 20 px outside the back wall, and wall cupboards dashed inside it.
+    rect(50, 30, 650, 31),
+    ...Array.from({ length: 16 }, (_, i) => rect(100 + i * 12, 80, 106 + i * 12, 82)),
+  ]);
+  const filled = hollowWalls(map, thickInk(map, OPTIONS.minThickness), 0, OPTIONS);
+  const at = (x: number, y: number) => filled[Math.floor(y) * map.width + Math.floor(x)] === 1;
+
+  it("fills the paper between a hollow wall's faces, through crossings and junctions", () => {
+    for (const p of [
+      [200, 57], // back
+      [600, 57],
+      [57, 250], // left
+      [642, 250], // right
+      [200, 442], // front
+      [350, 120], // the partition
+      [350, 57], // the back wall, where the partition meets it
+    ] as Vec2[])
+      expect(at(p[0], p[1]), `${p}`).toBe(true);
+  });
+
+  it("leaves the gaps of doors and windows, a fine line beside a wall and a dashed one empty", () => {
+    for (const p of [
+      [460, 57], // the window
+      [495, 442], // the door
+      [350, 240], // the partition's door
+      [300, 40], // between the dimension line and the wall
+      [150, 72], // between the wall and the dashed cupboards
+    ] as Vec2[])
+      expect(at(p[0], p[1]), `${p}`).toBe(false);
+  });
+});
+
+describe("recognizePlan, walls drawn hollow", () => {
+  const found = recognizePlan(draw(HOLLOW), OPTIONS);
+
+  it("finds the same walls, as thick as their faces are apart", () => {
+    expect(found.walls).toHaveLength(5);
+    const back = wallThrough(found.walls, [345, 57.5])!;
+    const partition = wallThrough(found.walls, [350, 250])!;
+    for (const p of [
+      [345, 442.5],
+      [57.5, 250],
+      [642.5, 250],
+    ] as const)
+      expect(wallThrough(found.walls, [...p])).toBeDefined();
+    expect(back.thickness).toBeCloseTo(15, 0);
+    expect(partition.thickness).toBeCloseTo(10, 0);
+    expect(distance(back.start, back.end)).toBeCloseTo(585, -1);
+  });
+
+  it("reads the window and the doors in their gaps", () => {
+    expect(
+      found.walls
+        .flatMap((w) => w.openings)
+        .map((o) => o.category)
+        .sort(),
+    ).toEqual(["door", "door", "window"]);
   });
 });
 

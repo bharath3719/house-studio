@@ -1,0 +1,130 @@
+{
+  "name": "USDA Plan No. 7184 (1969, revised 1986)",
+  "picture": "usda-plan-7184.jpg",
+  "about": "The house of Plan No. 7184 as a person would model it, read by eye from the scan (a working-drawing sheet reduced to 3000 px): walls drawn hollow, as two or three lines (brick veneer outside), centrelines in the scan's pixels (x right, y down), with the doors and windows in them, each from and to along the wall's main axis. The kitchen's bay has two walls at 45°. The scale is the 60'-0\" overall dimension. Places in 'ignore' hold closet fronts drawn as bi-fold doors, the deck, a kitchen end panel and the porch's masonry piers.",
+  "scale": { "from": [427, 140], "to": [2507.5, 140], "mm": 18288 },
+  "walls": [
+    {
+      "id": "utility, back",
+      "from": [440, 521],
+      "to": [742, 521],
+      "openings": [{ "kind": "window", "at": [550, 640] }]
+    },
+    { "id": "utility, side", "from": [440, 521], "to": [440, 909], "openings": [] },
+    {
+      "id": "utility and kitchen, front",
+      "from": [440, 909],
+      "to": [857, 909],
+      "openings": [{ "kind": "door", "at": [616, 719] }]
+    },
+    {
+      "id": "utility and kitchen",
+      "from": [739, 521],
+      "to": [739, 909],
+      "openings": [{ "kind": "door", "at": [785, 890] }]
+    },
+    { "id": "bay, left", "from": [742, 521], "to": [829, 436], "openings": [] },
+    {
+      "id": "bay, back",
+      "from": [829, 436],
+      "to": [1027, 436],
+      "openings": [{ "kind": "door", "at": [835, 1021] }]
+    },
+    { "id": "bay, right", "from": [1027, 436], "to": [1113, 521], "openings": [] },
+    {
+      "id": "back",
+      "from": [1113, 521],
+      "to": [2492, 521],
+      "openings": [
+        { "kind": "window", "at": [1477, 1571] },
+        { "kind": "window", "at": [1815, 1905] },
+        { "kind": "window", "at": [2174, 2260] }
+      ]
+    },
+    { "id": "kitchen and bedroom", "from": [1345, 521], "to": [1345, 908], "openings": [] },
+    {
+      "id": "hall, north",
+      "from": [1345, 908],
+      "to": [2230, 907],
+      "openings": [
+        { "kind": "door", "at": [1552, 1649] },
+        { "kind": "door", "at": [1844, 1938] },
+        { "kind": "door", "at": [2007, 2100] }
+      ]
+    },
+    { "id": "bedroom and bath", "from": [1664, 521], "to": [1664, 742], "openings": [] },
+    { "id": "between the baths", "from": [1664, 727], "to": [1994, 727], "openings": [] },
+    { "id": "closet and bath", "from": [1742, 727], "to": [1742, 908], "openings": [] },
+    {
+      "id": "baths and bedroom",
+      "from": [1994, 521],
+      "to": [1994, 908],
+      "openings": [{ "kind": "door", "at": [555, 649] }]
+    },
+    { "id": "hall closet, side", "from": [2185, 907], "to": [2185, 1067], "openings": [] },
+    { "id": "between the closets", "from": [2185, 988], "to": [2492, 988], "openings": [] },
+    { "id": "bedroom closet, back", "from": [2088, 1067], "to": [2232, 1067], "openings": [] },
+    {
+      "id": "right",
+      "from": [2492, 521],
+      "to": [2492, 1469],
+      "openings": [
+        { "kind": "window", "at": [744, 833] },
+        { "kind": "window", "at": [1155, 1245] }
+      ]
+    },
+    {
+      "id": "hall, south",
+      "from": [1495, 1046],
+      "to": [2088, 1046],
+      "openings": [
+        { "kind": "door", "at": [1605, 1699] },
+        { "kind": "door", "at": [1997, 2088] }
+      ]
+    },
+    { "id": "closets, left", "from": [1495, 1046], "to": [1495, 1274], "openings": [] },
+    { "id": "closets, between", "from": [1495, 1274], "to": [1587, 1274], "openings": [] },
+    { "id": "closet, side", "from": [1587, 1046], "to": [1587, 1090], "openings": [] },
+    { "id": "bedroom and closets", "from": [1587, 1227], "to": [1587, 1465], "openings": [] },
+    { "id": "between the bedrooms", "from": [1975, 1046], "to": [1975, 1469], "openings": [] },
+    {
+      "id": "carport and living room",
+      "from": [857, 909],
+      "to": [857, 1461],
+      "openings": [{ "kind": "window", "at": [1152, 1240] }]
+    },
+    {
+      "id": "living room, front",
+      "from": [857, 1461],
+      "to": [1500, 1461],
+      "openings": [
+        { "kind": "window", "at": [980, 1070] },
+        { "kind": "window", "at": [1078, 1168] },
+        { "kind": "window", "at": [1170, 1262] },
+        { "kind": "door", "at": [1366, 1477] }
+      ]
+    },
+    {
+      "id": "bedrooms, front",
+      "from": [1500, 1469],
+      "to": [2492, 1469],
+      "openings": [
+        { "kind": "window", "at": [1730, 1819] },
+        { "kind": "window", "at": [2219, 2310] }
+      ]
+    }
+  ],
+  "ignore": [
+    { "what": "deck", "box": [600, 225, 1300, 424] },
+    { "what": "kitchen end panel", "box": [1290, 845, 1350, 920] },
+    { "what": "bedroom closet front", "box": [1650, 742, 1680, 905] },
+    { "what": "closet front", "box": [1575, 1090, 1600, 1227] },
+    { "what": "closet fronts", "box": [1478, 1280, 1512, 1455] },
+    { "what": "hall closet front", "box": [2085, 915, 2110, 1055] },
+    { "what": "bedroom closet fronts", "box": [2225, 885, 2482, 925] },
+    { "what": "bedroom closet fronts", "box": [2225, 1050, 2482, 1092] },
+    { "what": "carport pier", "box": [405, 1440, 470, 1540] },
+    { "what": "porch wall", "box": [830, 1580, 965, 1630] },
+    { "what": "porch wall", "box": [1500, 1475, 1555, 1625] }
+  ]
+}

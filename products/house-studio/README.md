@@ -1,6 +1,6 @@
 # house-studio: 3D House Builder
 
-**Status:** M1 Core modeling done (walls, doors and windows, rooms and levels, plan view and dimensions, wall types with layers, and the demo run); M2 done (roofs, stairs, materials, furnishing, lighting, and the demo run); M3 done (underlays and tracing, DXF import, imported models with HDRI skies, exports, onboarding with samples, crash reports and analytics, a design pass, and the demo run): the MVP; M4 in progress (slice 1: Find walls, automatic recognition of a scanned plan's walls, doors and windows) · **Codename:** `house-studio` (placeholder name)
+**Status:** M1 Core modeling done (walls, doors and windows, rooms and levels, plan view and dimensions, wall types with layers, and the demo run); M2 done (roofs, stairs, materials, furnishing, lighting, and the demo run); M3 done (underlays and tracing, DXF import, imported models with HDRI skies, exports, onboarding with samples, crash reports and analytics, a design pass, and the demo run): the MVP; M4 in progress (slice 1: Find walls, automatic recognition of a scanned plan's walls, doors and windows; slice 2: a benchmark of five plans and walls drawn hollow) · **Codename:** `house-studio` (placeholder name)
 
 Design top-tier 3D houses in the browser. Draw walls, rooms, roofs and stairs with real precision, or **import what you already have** (a photo of a floor plan, a PDF, DXF/DWG, IFC, or 3D models) and get an **editable** parametric house, not a dead mesh. Furnish it, light it, render it photoreal, export drawings and models.
 
@@ -44,8 +44,8 @@ products/house-studio/
     src/samples/            sample projects: saved documents, thumbnails, their cards (built by scripted runs, see its README)
     src/telemetry.ts        usage event vocabulary and the app's telemetry (@keystone/telemetry)
     src/project/            .hsproj file format, browser save/open, file sniffing, picture and PDF import, crash rescue downloads
-    e2e/                    Playwright tests; fixtures/ has the scan and its ground truth
-    benchmark/              recognition benchmark (Vitest): the scan scored against its ground truth
+    e2e/                    Playwright tests; fixtures/ has the scans and their ground truth
+    benchmark/              recognition benchmark (Vitest): five scans scored against their ground truth
   apps/desktop/             Tauri shell, later
   services/api/             projects, assets, import jobs, later
   services/recognizer/      floor-plan recognition ML service (Python), later: recognition runs in the browser for now (ADR 0015)

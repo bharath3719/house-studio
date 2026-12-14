@@ -1,0 +1,85 @@
+{
+  "name": "USDA Plan No. 7181 (1965, revised 1986)",
+  "picture": "usda-plan-7181.jpg",
+  "about": "The first floor of Plan No. 7181 as a person would model it, read by eye from the scan (a working-drawing sheet reduced to 3000 px, with the basement plan and a perspective beside it): walls drawn hollow, centrelines in the scan's pixels (x right, y down), with the doors and windows in them, each from and to along the wall's main axis. The scale is the 38'-0\" overall dimension. The middle of the house (the stair, closets, linen and coat cupboards, the bath door) is drawn too tightly to call wall by wall, so it's ignored along with the fireplace, the folding doors between dining room and kitchen, the window wells, the hatch, steps and the platform.",
+  "scale": { "from": [1437.3, 1490], "to": [2745.7, 1490], "mm": 11582.4 },
+  "walls": [
+    {
+      "id": "back",
+      "from": [1440, 333],
+      "to": [2745, 333],
+      "openings": [
+        { "kind": "window", "at": [1548, 1630] },
+        { "kind": "window", "at": [1647, 1727] },
+        { "kind": "door", "at": [2405, 2489] },
+        { "kind": "window", "at": [2570, 2652] }
+      ]
+    },
+    {
+      "id": "left, dining room",
+      "from": [1440, 333],
+      "to": [1440, 867],
+      "openings": [{ "kind": "window", "at": [531, 609] }]
+    },
+    { "id": "left, living room", "from": [1440, 1083], "to": [1440, 1266], "openings": [] },
+    {
+      "id": "front",
+      "from": [1440, 1266],
+      "to": [2745, 1266],
+      "openings": [
+        { "kind": "window", "at": [1582, 1666] },
+        { "kind": "window", "at": [1678, 1766] },
+        { "kind": "window", "at": [1778, 1859] },
+        { "kind": "door", "at": [2025, 2140] },
+        { "kind": "window", "at": [2424, 2508] },
+        { "kind": "window", "at": [2520, 2604] }
+      ]
+    },
+    {
+      "id": "right",
+      "from": [2745, 333],
+      "to": [2745, 1266],
+      "openings": [
+        { "kind": "window", "at": [437, 534] },
+        { "kind": "window", "at": [665, 765] },
+        { "kind": "window", "at": [992, 1074] }
+      ]
+    },
+    { "id": "dining room and living room", "from": [1440, 800], "to": [1534, 800], "openings": [] },
+    { "id": "kitchen and living room", "from": [1742, 800], "to": [2006, 800], "openings": [] },
+    {
+      "id": "living room and hall",
+      "from": [2006, 800],
+      "to": [2006, 1266],
+      "openings": [
+        { "kind": "door", "at": [843, 933] },
+        { "kind": "door", "at": [1133, 1224] }
+      ]
+    },
+    { "id": "dining room and kitchen", "from": [1835, 333], "to": [1835, 424], "openings": [] },
+    { "id": "china closet, side", "from": [1835, 721], "to": [1835, 800], "openings": [] },
+    { "id": "kitchen and closet", "from": [2281, 333], "to": [2281, 627], "openings": [] },
+    { "id": "laundry and bath", "from": [2483, 613], "to": [2745, 613], "openings": [] },
+    { "id": "bath and bedroom", "from": [2449, 803], "to": [2745, 803], "openings": [] },
+    {
+      "id": "bedroom and coats",
+      "from": [2341, 1003],
+      "to": [2341, 1266],
+      "openings": [{ "kind": "door", "at": [1133, 1224] }]
+    }
+  ],
+  "ignore": [
+    { "what": "fireplace", "box": [1400, 860, 1495, 1090] },
+    { "what": "folding doors between dining room and kitchen", "box": [1820, 430, 1850, 715] },
+    { "what": "stair, closets, linen and coats, bath door", "box": [2016, 610, 2470, 1140] },
+    { "what": "window wells", "box": [1550, 240, 1730, 322] },
+    { "what": "window wells", "box": [1300, 460, 1428, 655] },
+    { "what": "window wells", "box": [1580, 1282, 1775, 1385] },
+    { "what": "window wells", "box": [2420, 1282, 2620, 1385] },
+    { "what": "window wells", "box": [2757, 390, 2860, 540] },
+    { "what": "window wells", "box": [2757, 940, 2860, 1110] },
+    { "what": "hatch to the basement", "box": [1990, 100, 2200, 322] },
+    { "what": "back step", "box": [2350, 170, 2520, 322] },
+    { "what": "front platform", "box": [1940, 1282, 2250, 1470] }
+  ]
+}

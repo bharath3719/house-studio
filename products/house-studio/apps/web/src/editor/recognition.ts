@@ -7,6 +7,7 @@ import {
   intersectLines,
   perp,
   scale,
+  intersectSegments,
   sub,
   type Vec2,
 } from "@keystone/geometry";
@@ -17,7 +18,8 @@ import { inkMap, type InkMap } from "./trace";
  * windows in their gaps, found without machine learning.
  *
  * 1. Strokes at least a wall thick are kept (a morphological opening by a disc, from distance transforms),
- *    so lines, text, furniture and hatching drop out.
+ *    so lines, text, furniture and hatching drop out. Walls drawn hollow, as two lines a wall's thickness
+ *    apart, are filled in, so they're kept too.
  * 2. The drawing's main direction is found from the edges of what's left, and the picture is read along it
  *    and across it. A pixel is part of a wall running along a direction when the ink runs on through it that
  *    way much further than it runs across.
@@ -27,8 +29,8 @@ import { inkMap, type InkMap } from "./trace";
  *    there: a quarter circle swung from a jamb (read from a fainter ink map, since swings are often drawn
  *    light), or lines along the wall across the gap. Wall ends are carried to the centreline of the wall
  *    they meet, so corners and T junctions close.
- * 5. Walls joined to each other make up the plan; the biggest group and what stands near it is kept, so a
- *    page with a perspective, a site plan and a title block still gives just the house. Free ends of its
+ * 5. Walls joined to each other make up the plan; the biggest group and the groups within a door leaf of it
+ *    are kept, so a page with a perspective, a site plan and a title block still gives just the house. Free ends of its
  *    walls then run on through clearly drawn doors and windows to the next wall, which finds walls that are
  *    nothing but openings (an entrance with a window and a door).
  *
@@ -45,6 +47,12 @@ export interface RecognitionOptions {
   readonly maxOpening: number;
   /** Widest door leaf, px: a single door is at most this wide, a double door or a passage twice it. */
   readonly maxLeaf: number;
+  /**
+   * Thinnest and thickest wall drawn hollow (its faces as lines), px. Narrower than a filled wall's limits:
+   * lines closer than this are a tub's rim or a frame, further apart a counter or a stair's treads.
+   */
+  readonly minHollow?: number;
+  readonly maxHollow?: number;
 }
 
 export interface RecognizedOpening {
@@ -478,6 +486,167 @@ function steadyPieces(chain: readonly Slice[], minThickness: number, maxThicknes
   }
   flush();
   return pieces;
+}
+
+// ── Walls drawn hollow ──────────────────────────────────────
+
+/** A pair of lines across one column of a frame's grid: a hollow wall's faces, from `j0` to `j1`. */
+interface Faces {
+  readonly j0: number;
+  readonly j1: number;
+}
+
+/** A run of hollow-wall faces along a frame, column by column. */
+interface FacesChain {
+  readonly i0: number;
+  i1: number;
+  readonly spans: Faces[];
+  /** Columns where both faces were seen, not bridged. */
+  seen: number;
+}
+
+/**
+ * The paper between the faces of walls drawn hollow (two lines a wall's thickness apart, or three with a
+ * veneer or cavity line between), filled in, so they read as walls drawn solid. Faces are two thin lines of
+ * one weight running together along the drawing's direction or across it, at a steady spacing between
+ * `minHollow` and `maxHollow`, for at least {@link ELONGATION} times that. Lines between them must stand
+ * clear of each other and of the faces: a window's closely drawn frame and glass, or a tub drawn against a
+ * wall, leave the wall unfilled there. Where a line crosses the wall or another wall meets it, the faces
+ * are carried across.
+ *
+ * Where a pair of lines runs between thick ink across its ends, it's a window drawn in a solid wall, not a
+ * hollow wall, and stays empty. `thick` is the map's thick ink ({@link thickInk}).
+ */
+export function hollowWalls(
+  map: InkMap,
+  thick: Uint8Array,
+  angle: number,
+  options: RecognitionOptions,
+): Uint8Array {
+  const { width, height } = map;
+  const out = new Uint8Array(width * height);
+  const minT = Math.max(4, options.minHollow ?? options.minThickness);
+  const maxT = Math.max(minT + 1, options.maxHollow ?? options.maxThickness * 0.67);
+  /** The most columns a run of faces bridges: about its thickness, and less than an opening. */
+  const bridge = (c: FacesChain) => {
+    const last = c.spans[c.spans.length - 1]!;
+    return Math.max(2, Math.min(last.j1 - last.j0 + 1, Math.floor(options.minOpening * 0.75)));
+  };
+  for (const a of [angle, angle + Math.PI / 2]) {
+    const f = frameAlong(a, width, height);
+    const { cols, rows } = f;
+    const grid = resample(map.ink, width, height, f);
+    const solid = resample(thick, width, height, f);
+    const chains: FacesChain[] = [];
+    let open: FacesChain[] = [];
+    const runs: [number, number][] = [];
+    for (let i = 0; i < cols; i++) {
+      runs.length = 0;
+      for (let j = 0; j < rows;) {
+        if (!grid[j * cols + i]) {
+          j++;
+          continue;
+        }
+        let e = j;
+        while (e < rows && grid[e * cols + i]) e++;
+        runs.push([j, e - 1]);
+        j = e;
+      }
+      // Faces: two thin lines of one weight (a dimension line drawn fine beside a wall isn't its other
+      // face), with only thin lines well apart between them.
+      const here: Faces[] = [];
+      for (let p = 0; p < runs.length; p++) {
+        const [a0, a1] = runs[p]!;
+        for (let q = p + 1; q < runs.length; q++) {
+          const [b0, b1] = runs[q]!;
+          const t = b1 - a0 + 1;
+          if (t > maxT) break;
+          if (t < minT) continue;
+          const thin = Math.max(2, 0.3 * t);
+          const gap = Math.max(2, 0.2 * t);
+          const wa = a1 - a0 + 1;
+          const wb = b1 - b0 + 1;
+          if (wa > thin) break;
+          if (Math.min(wa, wb) < 2 || Math.abs(wa - wb) > Math.max(1, 0.5 * Math.max(wa, wb))) continue;
+          let ok = true;
+          for (let k = p + 1; k <= q && ok; k++) {
+            const [c0, c1] = runs[k]!;
+            if (c1 - c0 + 1 > thin || c0 - runs[k - 1]![1] - 1 < gap) ok = false;
+          }
+          if (ok) here.push({ j0: a0, j1: b1 });
+        }
+      }
+      // Chained to the faces seen last at about the same place, across the columns a line crossing the
+      // wall, or a wall meeting it, hides them in.
+      const next: FacesChain[] = [];
+      const taken = new Set<FacesChain>();
+      for (const s of here) {
+        let chain: FacesChain | null = null;
+        for (const c of open) {
+          if (taken.has(c)) continue;
+          const last = c.spans[c.spans.length - 1]!;
+          if (Math.abs(last.j0 - s.j0) <= 1 && Math.abs(last.j1 - s.j1) <= 1) {
+            chain = c;
+            break;
+          }
+        }
+        if (!chain) {
+          chain = { i0: i, i1: i, spans: [], seen: 0 };
+          chains.push(chain);
+        }
+        while (chain.i1 < i - 1) {
+          chain.spans.push(chain.spans[chain.spans.length - 1]!);
+          chain.i1++;
+        }
+        chain.spans.push(s);
+        chain.seen++;
+        chain.i1 = i;
+        taken.add(chain);
+        next.push(chain);
+      }
+      for (const c of open) if (!taken.has(c) && c.i1 >= i - bridge(c)) next.push(c);
+      open = next;
+    }
+    /** Thick ink across most of a span, a column or two past an end. */
+    const solidPast = (from: number, step: number, s: Faces, reach: number) => {
+      for (let k = 1; k <= reach; k++) {
+        const i = from + step * k;
+        if (i < 0 || i >= cols) return false;
+        let n = 0;
+        for (let j = s.j0; j <= s.j1; j++) if (solid[j * cols + i]) n++;
+        if (n >= 0.6 * (s.j1 - s.j0 + 1)) return true;
+      }
+      return false;
+    };
+    const filled = new Uint8Array(cols * rows);
+    let any = false;
+    for (const c of chains) {
+      const length = c.i1 - c.i0 + 1;
+      const t = median(c.spans.map((s) => s.j1 - s.j0 + 1));
+      if (length < ELONGATION * t) continue;
+      // Drawn whole: a dashed line (wall cupboards overhead, a beam) isn't a face.
+      if (c.seen < 0.75 * length) continue;
+      const reach = Math.max(2, Math.round(t / 3));
+      if (solidPast(c.i0, -1, c.spans[0]!, reach) && solidPast(c.i1, 1, c.spans[c.spans.length - 1]!, reach))
+        continue;
+      c.spans.forEach((s, k) => {
+        for (let j = s.j0; j <= s.j1; j++) filled[j * cols + c.i0 + k] = 1;
+      });
+      any = true;
+    }
+    if (!any) continue;
+    // Back into the map's pixels: each pixel takes the cell its centre falls in.
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const px = x + 0.5 - f.origin[0];
+        const py = y + 0.5 - f.origin[1];
+        const i = Math.floor(px * f.u[0] + py * f.u[1]);
+        const j = Math.floor(px * f.v[0] + py * f.v[1]);
+        if (i >= 0 && j >= 0 && i < cols && j < rows && filled[j * cols + i]) out[y * width + x] = 1;
+      }
+    }
+  }
+  return out;
 }
 
 // ── Openings: what the full ink map shows in a gap ──────────
@@ -1000,8 +1169,11 @@ export function recognizePlan(
   { angle, faint = map }: { angle?: number; faint?: InkMap } = {},
 ): Recognition {
   const { width, height } = map;
-  const mask = thickInk(map, options.minThickness);
-  let theta = angle ?? mainDirection(mask, width, height);
+  const thick = thickInk(map, options.minThickness);
+  let theta = angle ?? mainDirection(thick, width, height);
+  // Walls drawn hollow are filled in, so from here on they read like walls drawn solid.
+  const mask = hollowWalls(map, thick, theta, options);
+  for (let i = 0; i < mask.length; i++) mask[i] ||= thick[i]!;
   let bands = [
     ...bandsAlong(mask, width, height, theta, options),
     ...bandsAlong(mask, width, height, theta + Math.PI / 2, options),
@@ -1111,11 +1283,40 @@ export function recognizePlan(
     const length = members.reduce((s, k) => s + (crowded[k] ? 0 : solid(k) * pieces[k]!.steady), 0);
     groups.push({ members, length });
   });
-  const main = groups.reduce<{ members: number[]; length: number } | null>(
-    (best, g) => (!best || g.length > best.length ? g : best),
-    null,
-  );
-  if (!main) return { walls: [], angle: theta, bounds: null };
+  // Groups with walls within a door leaf of each other are one drawing: a plan's walls come apart into
+  // groups where a fireplace, a stair or a doubtful junction breaks them. The biggest group is the main one,
+  // and its drawing the plan. (Not the drawing with the most wall: a perspective's hatching adds up.)
+  const margin = options.maxLeaf;
+  const segment = (k: number) =>
+    [pointOn(pieces[k]!, ends[k]![0]), pointOn(pieces[k]!, ends[k]![1])] as const;
+  const near = (k: number, m: number) => {
+    const [a0, a1] = segment(k);
+    const [b0, b1] = segment(m);
+    if (intersectSegments(a0, a1, b0, b1)) return true;
+    return (
+      Math.min(
+        closestPointOnSegment(a0, b0, b1).distance,
+        closestPointOnSegment(a1, b0, b1).distance,
+        closestPointOnSegment(b0, a0, a1).distance,
+        closestPointOnSegment(b1, a0, a1).distance,
+      ) <= margin
+    );
+  };
+  const drawingOf = groups.map((_, g) => g);
+  const rootOf = (g: number): number => (drawingOf[g] === g ? g : (drawingOf[g] = rootOf(drawingOf[g]!)));
+  for (let k = 0; k < pieces.length; k++)
+    for (let m = k + 1; m < pieces.length; m++) {
+      const gk = rootOf(group[k]!);
+      const gm = rootOf(group[m]!);
+      if (gk !== gm && near(k, m)) drawingOf[gk] = gm;
+    }
+  let mainIndex = -1;
+  groups.forEach((g, gi) => {
+    if (mainIndex < 0 || g.length > groups[mainIndex]!.length) mainIndex = gi;
+  });
+  if (mainIndex < 0) return { walls: [], angle: theta, bounds: null };
+  const main = groups[mainIndex]!;
+  const plan = rootOf(mainIndex);
   const box = (members: readonly number[]) => {
     let x0 = Infinity;
     let y0 = Infinity;
@@ -1130,10 +1331,10 @@ export function recognizePlan(
       }
     return [x0, y0, x1, y1] as const;
   };
-  const [mx0, my0, mx1, my1] = box(main.members);
-  const margin = options.maxLeaf;
-  const kept = groups.filter((g) => {
-    if (g === main) return true;
+  // The plan, and other groups within its box (a kitchen island, a closet standing free).
+  const [mx0, my0, mx1, my1] = box(groups.flatMap((g, gi) => (rootOf(gi) === plan ? g.members : [])));
+  const kept = groups.filter((g, gi) => {
+    if (rootOf(gi) === plan) return true;
     const [x0, y0, x1, y1] = box(g.members);
     const inside = x0 >= mx0 - margin && y0 >= my0 - margin && x1 <= mx1 + margin && y1 <= my1 + margin;
     return inside;

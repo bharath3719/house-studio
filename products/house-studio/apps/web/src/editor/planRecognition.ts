@@ -25,6 +25,8 @@ export const RECOGNITION_MM = {
   minOpening: 300,
   maxOpening: 5000,
   maxLeaf: 1200,
+  minHollow: 75,
+  maxHollow: 400,
 } as const;
 
 /** Ink thinner than this is a line whatever the scale, px. */
@@ -39,6 +41,8 @@ export function recognitionOptions(mmPerPx: number): RecognitionOptions {
     minOpening: px(RECOGNITION_MM.minOpening),
     maxOpening: px(RECOGNITION_MM.maxOpening),
     maxLeaf: px(RECOGNITION_MM.maxLeaf),
+    minHollow: Math.max(MIN_WALL_PX * 2, px(RECOGNITION_MM.minHollow)),
+    maxHollow: Math.max(MIN_WALL_PX * 3, px(RECOGNITION_MM.maxHollow)),
   };
 }
 

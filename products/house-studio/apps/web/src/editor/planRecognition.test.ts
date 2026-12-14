@@ -54,8 +54,10 @@ describe("recognitionOptions", () => {
       minOpening: 30,
       maxOpening: 500,
       maxLeaf: 120,
+      minHollow: 7.5,
+      maxHollow: 40,
     });
-    expect(recognitionOptions(100).minThickness).toBe(3);
+    expect(recognitionOptions(100)).toMatchObject({ minThickness: 3, minHollow: 6, maxHollow: 9 });
   });
 });
 

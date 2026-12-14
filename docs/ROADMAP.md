@@ -1,6 +1,6 @@
 # Portfolio roadmap
 
-Last updated: 2026-12-12
+Last updated: 2026-12-14
 
 ## Now
 
@@ -31,7 +31,12 @@ Last updated: 2026-12-12
 - **house-studio: M4 Import v2, automatic recognition, in progress.** Slice 1, Find walls, done (2026-12-12). A scanned or photographed plan with its scale set gets its walls, doors and windows found in the browser in a second or two, with no model and no server. They're found by image analysis in a Web Worker. They're drawn over the picture for review, with unsure ones flagged, and a click leaves any out. Make walls builds the rest as one undo step, squared to the plan with the picture turned to match.
   - On the M3 demo's scan it finds 96% of the walls and every door and window. A benchmark in CI holds it there ([ADR 0015](decisions/0015-floor-plan-recognition-in-the-browser.md)).
   - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-1-find-walls--2026-12-12).
-- **Next action:** M4 slice 2. First, more plans with ground truth for the benchmark: one plan is the biggest risk to the ≥ 90% target. Then:
+
+  Slice 2, benchmark plans and walls drawn hollow, done (2026-12-14). The benchmark grew to five USDA plan sheets from 1950 to 1976, with ground truth for 88 walls and 83 doors and windows. Three of them draw walls as two lines, and recognition found none of their walls; now it fills those walls in and reads them.
+  - Across the five plans, 82% of walls are found: 96 to 100% on the two drawn solid, 64 to 75% on the three drawn hollow. Doors and windows in hollow walls are read much less well, mostly because annotation close to the walls reads as door swings.
+  - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-2-benchmark-plans-and-walls-drawn-hollow--2026-12-14).
+
+- **Next action:** M4 slice 3: lift the hollow plans towards the ≥ 90% target (doors and windows in hollow walls, counters and fixtures read as walls, walls at 45°). Then:
   - reading room names and the scale from the drawing's text;
   - quick fixes in the review (join, extend, split);
   - IFC.

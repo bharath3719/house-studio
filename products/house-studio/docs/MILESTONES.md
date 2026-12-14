@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-12 (M4 slice 1: Find walls)
+Status: Draft · Last updated: 2026-12-14 (M4 slice 2: benchmark plans and walls drawn hollow)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -870,6 +870,49 @@ Checked by eye in the built-in browser on WebGPU, dark theme, with the scan impo
 - Phone photos (perspective, uneven light) aren't corrected first.
 - The benchmark has one plan; more truth files are the next need.
 - No vector reading of PDF pages: a PDF is recognized from its picture.
+
+### Slice 2: Benchmark plans and walls drawn hollow ✔ (2026-12-14)
+
+One plan was the biggest risk to the ≥ 90% target, so the benchmark came first. Four more plans showed that recognition only read walls drawn solid: three of them draw walls as two lines, and it found none of their walls. This slice reads those. Reading room names and the scale from the drawing's text, quick fixes in the review and IFC move to later slices.
+
+- **Benchmark of five plans** (`apps/web/benchmark/`): every scan in `e2e/fixtures/` with a `.truth.json` beside it. The new four are USDA plan sheets from the Internet Archive, public domain like the first; the fixtures README lists their sources.
+  - 7049 (1950): walls drawn solid, on a page with a perspective and a future wing drawn thin.
+  - 7181 (1965, revised 1986): walls drawn hollow; a sheet with a basement plan, a perspective and a window schedule.
+  - 7184 (1969, revised 1986): walls drawn hollow, the outer ones with brick veneer (three lines), and a bay at 45°.
+  - 7213 (1976): walls drawn hollow; a sheet with foundation and electrical plans drawn solid at half the scale.
+  - 88 walls and 83 doors and windows in all, drawn by hand from the scans and checked against overlays of each.
+  - Each plan has its own floors, and the share of walls found across them has one too. `RECOGNITION_OVERLAY=<folder>` draws each plan's truth and what was found over its scan.
+- **Walls drawn hollow** (`hollowWalls` in `editor/recognition.ts`) are filled in before bands are read, so the rest of recognition reads them as walls drawn solid:
+  - faces are two lines of one weight, 75 to 400 mm apart (`minHollow`, `maxHollow`), or three with a veneer or cavity line between, running along the drawing or across it for at least three times that;
+  - they're carried across lines that cross the wall (leaders, dimensions) and walls that meet it, for up to the wall's thickness;
+  - a fine line beside a wall (a dimension) and a dashed one (wall cupboards) aren't faces;
+  - two lines between thick ink at both ends are a window in a solid wall, and stay empty.
+- **The plan** is now the biggest group of joined walls with every group within a door leaf (1.2 m) of it. A fireplace or a stair had split 7181's plan, and only its top half was kept.
+
+| Plan | Walls drawn    | Walls found | Wall precision | Doors and windows found | Their precision |
+| ---- | -------------- | ----------- | -------------- | ----------------------- | --------------- |
+| 7048 | solid          | 96%         | 93%            | 21 of 21                | 86%             |
+| 7049 | solid          | 100%        | 96%            | 11 of 11                | 87%             |
+| 7181 | hollow         | 64%         | 60%            | 4 of 17                 | 6%              |
+| 7184 | hollow, veneer | 74%         | 35%            | 10 of 22                | 21%             |
+| 7213 | hollow         | 75%         | 60%            | 5 of 12                 | 15%             |
+
+Across the five plans, 82% of walls are found, against the 90% target; before this slice the three hollow plans scored 0%. The build fails under 80%.
+
+**Verified:** 694 unit tests, among them 9 new ones, and the Playwright suite (45 tests).
+
+- A hollow version of the synthetic plan: its faces filled through crossings and junctions, and its door, window and partition door left open; a fine dimension line and dashed cupboards beside its walls left empty; the same five walls found, as thick as their faces are apart, with the same door, door and window.
+- Four more benchmark plans, and the share across them.
+
+**Not yet:**
+
+- Hollow plans are read less well than solid ones, and their doors and windows much less well:
+  - annotation drawn close to walls (callouts, dimension text and leaders) reads as door swings, so most doors and windows found in them are wrong;
+  - windows drawn with frames between the faces are often missed;
+  - kitchen counters, bath fixtures and tables drawn with two lines read as walls.
+- In a hollow wall, a window drawn as the faces running on with one glass line between is filled in as wall.
+- Diagonal walls (7184's bay) and curved walls still aren't found.
+- Everything slice 1 left: no scale or room names from the drawing's text, no quick fixes in the review, no correction of phone photos, no vector reading of PDF pages.
 
 ## M5: Presentation and documentation
 

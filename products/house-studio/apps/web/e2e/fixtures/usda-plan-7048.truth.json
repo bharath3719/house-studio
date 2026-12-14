@@ -1,4 +1,5 @@
 {
+  "name": "USDA Plan No. 7048 (1950)",
   "picture": "usda-plan-7048.jpg",
   "about": "The walls of Plan No. 7048 as a person would model them, read by eye from the scan: centrelines in the scan's pixels (x right, y down), with the doors and windows in them, each from and to along the wall's axis. The recognition benchmark (benchmark/recognition.test.ts) scores against it. Places in 'ignore' hold things a reading may or may not call walls (a fireplace, a chimney, closet fronts drawn as doors, the porch's thin outline); nothing found there counts for or against it.",
   "scale": { "from": [175, 1826], "to": [1214, 1826], "mm": 8534.4 },
