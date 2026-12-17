@@ -1,6 +1,6 @@
 # Portfolio roadmap
 
-Last updated: 2026-12-14
+Last updated: 2026-12-17
 
 ## Now
 
@@ -36,7 +36,12 @@ Last updated: 2026-12-14
   - Across the five plans, 82% of walls are found: 96 to 100% on the two drawn solid, 64 to 75% on the three drawn hollow. Doors and windows in hollow walls are read much less well, mostly because annotation close to the walls reads as door swings.
   - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-2-benchmark-plans-and-walls-drawn-hollow--2026-12-14).
 
-- **Next action:** M4 slice 3: lift the hollow plans towards the ≥ 90% target (doors and windows in hollow walls, counters and fixtures read as walls, walls at 45°). Then:
+  Slice 3, the hollow plans read better, done (2026-12-17). Walls at 45° are found (7184's bay). A door's swing must fit a circle about its hinge, and doors drawn opened part way are read. Windows drawn between a hollow wall's faces are left open and read, split at their mullions.
+  - Across the five plans, 85% of walls are found: 96 to 100% on the two drawn solid, 71 to 83% on the three drawn hollow, whose wall precision rose from 35–60% to 65–77%.
+  - In the hollow plans about half the doors and windows are found, and 35 to 44% of what's read as one is right (6 to 21% before).
+  - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-3-the-hollow-plans-read-better--2026-12-17).
+
+- **Next action:** M4 slice 4: the hollow plans to the ≥ 90% target (walls broken where annotation crosses them, closets, counters and fixtures read as walls) and more of their doors and windows. Then:
   - reading room names and the scale from the drawing's text;
   - quick fixes in the review (join, extend, split);
   - IFC.

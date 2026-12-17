@@ -50,7 +50,7 @@
     { "id": "living room and hall", "from": [1050, 912], "to": [1410, 912], "openings": [] },
     { "id": "living room and entry", "from": [1410, 912], "to": [1410, 1117], "openings": [] },
     { "id": "entry, side", "from": [1410, 1287], "to": [1410, 1365], "openings": [] },
-    { "id": "between the bedrooms", "from": [1770, 942], "to": [2110, 942], "openings": [] },
+    { "id": "between the bedrooms", "from": [1770, 952], "to": [2110, 952], "openings": [] },
     { "id": "master bedroom, side", "from": [1665, 1150], "to": [1665, 1365], "openings": [] }
   ],
   "ignore": [

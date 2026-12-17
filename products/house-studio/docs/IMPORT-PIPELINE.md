@@ -1,6 +1,6 @@
 # Import pipeline: `house-studio`
 
-Status: Draft · Last updated: 2026-12-14
+Status: Draft · Last updated: 2026-12-17
 
 ## 1. Goal
 
@@ -58,18 +58,18 @@ Turns an image or scanned PDF into walls, doors, windows and rooms.
 - Fine-tune on our own data, collected only with explicit user opt-in.
 - Serve via ONNX on a GPU service first; consider ONNX Runtime Web (WebGPU) in the browser later for privacy and offline use.
 
-**Status (2026-12-14):** the first version runs in the browser, with no model and no server ([ADR 0015](../../../docs/decisions/0015-floor-plan-recognition-in-the-browser.md), M4 slices 1 and 2). It covers steps 1, 5, 6 and 7 for drawn plans by classical image analysis, in a Web Worker:
+**Status (2026-12-17):** the first version runs in the browser, with no model and no server ([ADR 0015](../../../docs/decisions/0015-floor-plan-recognition-in-the-browser.md), M4 slices 1 to 3). It covers steps 1, 5, 6 and 7 for drawn plans by classical image analysis, in a Web Worker:
 
-- Thick ink is kept, and walls drawn hollow (two lines a wall's thickness apart) are filled in, then read into bands along the drawing's two directions. The scan's skew is found from their edges, and the walls come out squared to the plan with the picture turned to match.
-- Bands join across door swings and window lines, and carry to the walls they meet. The biggest joined group is the plan, with the groups within a door leaf of it.
+- Thick ink is kept, and walls drawn hollow (two lines a wall's thickness apart) are filled in, leaving windows drawn between their faces open, then read into bands along the drawing's two directions and at 45° to them. The scan's skew is found from their edges, and the walls come out squared to the plan with the picture turned to match.
+- Bands join across door swings (whose ink must fit a circle about the hinge) and window lines, and carry to the walls they meet. The heaviest drawing of joined walls is the plan, with the groups within a door leaf of it.
 - Every wall and opening has a confidence. Find walls, in the Underlay panel, shows them for review: unsure ones are flagged, and a click leaves any out. Make walls builds the rest with the builder DXF drawings use.
-- Not yet: OCR (room names, dimension strings, scale from the drawing), symbols (stairs, fixtures), diagonal and curved walls, phone-photo correction, and vector PDF linework. A segmentation model can replace the band finding later behind the same output and review.
+- Not yet: OCR (room names, dimension strings, scale from the drawing), symbols (stairs, fixtures), walls at other angles and curved walls, phone-photo correction, and vector PDF linework. A segmentation model can replace the band finding later behind the same output and review.
 
 **Benchmark (tracked in CI)**
 
 - Wall IoU and centerline accuracy; door/window precision and recall; room count and area error (%); time from upload to corrected model.
 - Target: ≥ 90% of walls correct before review on typical residential plans.
-- Now: five USDA plan sheets (1950 to 1976), two with walls drawn solid and three hollow, each with hand-drawn ground truth (`apps/web/e2e/fixtures/*.truth.json`), scored by `apps/web/benchmark/recognition.test.ts`: walls found and wall precision (by length within 65 mm), door and window recall and precision. It fails under floors set just below each plan's scores. 82% of walls are found across them: 96 to 100% on the solid plans, 64 to 75% on the hollow ones, whose doors and windows are read much less well.
+- Now: five USDA plan sheets (1950 to 1976), two with walls drawn solid and three hollow, each with hand-drawn ground truth (`apps/web/e2e/fixtures/*.truth.json`), scored by `apps/web/benchmark/recognition.test.ts`: walls found and wall precision (by length within 65 mm), door and window recall and precision. It fails under floors set just below each plan's scores. 85% of walls are found across them: 96 to 100% on the solid plans, 71 to 83% on the hollow ones, where about half the doors and windows are found and under half of what's read as one is right.
 
 ## 5. Manual-assisted import (M3, ships before ML)
 

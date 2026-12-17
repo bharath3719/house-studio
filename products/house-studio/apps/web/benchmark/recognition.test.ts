@@ -18,15 +18,15 @@ interface Floors {
 // A little under what each scores: raise them as recognition improves. A plan with truth needs floors here.
 // 7048 and 7049 draw walls solid; 7181, 7184 and 7213 draw them hollow, which recognition reads less well.
 const FLOORS: Record<string, Floors> = {
-  "usda-plan-7048": { wallsFound: 0.9, wallPrecision: 0.88, openingRecall: 0.9, openingPrecision: 0.8 },
+  "usda-plan-7048": { wallsFound: 0.9, wallPrecision: 0.9, openingRecall: 0.9, openingPrecision: 0.85 },
   "usda-plan-7049": { wallsFound: 0.95, wallPrecision: 0.9, openingRecall: 0.9, openingPrecision: 0.8 },
-  "usda-plan-7181": { wallsFound: 0.6, wallPrecision: 0.55, openingRecall: 0.2, openingPrecision: 0.05 },
-  "usda-plan-7184": { wallsFound: 0.7, wallPrecision: 0.3, openingRecall: 0.4, openingPrecision: 0.15 },
-  "usda-plan-7213": { wallsFound: 0.7, wallPrecision: 0.55, openingRecall: 0.35, openingPrecision: 0.1 },
+  "usda-plan-7181": { wallsFound: 0.7, wallPrecision: 0.7, openingRecall: 0.4, openingPrecision: 0.3 },
+  "usda-plan-7184": { wallsFound: 0.7, wallPrecision: 0.7, openingRecall: 0.4, openingPrecision: 0.35 },
+  "usda-plan-7213": { wallsFound: 0.8, wallPrecision: 0.6, openingRecall: 0.5, openingPrecision: 0.3 },
 };
 
-/** Across all the plans, the share of walls found (82% now): M4's target is 90% before review. */
-const MEAN_WALLS_FOUND = 0.8;
+/** Across all the plans, the share of walls found (85% now): M4's target is 90% before review. */
+const MEAN_WALLS_FOUND = 0.83;
 
 const scores = new Map<string, Score>();
 const plans = benchmarkPlans();

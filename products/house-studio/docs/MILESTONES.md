@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-14 (M4 slice 2: benchmark plans and walls drawn hollow)
+Status: Draft · Last updated: 2026-12-17 (M4 slice 3: the hollow plans read better)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -912,6 +912,60 @@ Across the five plans, 82% of walls are found, against the 90% target; before th
   - kitchen counters, bath fixtures and tables drawn with two lines read as walls.
 - In a hollow wall, a window drawn as the faces running on with one glass line between is filled in as wall.
 - Diagonal walls (7184's bay) and curved walls still aren't found.
+- Everything slice 1 left: no scale or room names from the drawing's text, no quick fixes in the review, no correction of phone photos, no vector reading of PDF pages.
+
+### Slice 3: The hollow plans read better ✔ (2026-12-17)
+
+Slice 2 left the three hollow plans at 64 to 75% of walls, and most of the doors and windows read in them were wrong. This slice works through what their overlays showed, with the two solid plans held where they were.
+
+- **Walls at 45°.** Walls drawn hollow are filled in along the drawing and at 45° to it, and bands are read both ways.
+  - A wall at 45° is kept only where it closes a corner between walls along the drawing's axes. It must also be twice as long as a wall must be, mostly solid, and not crowded: hatching, a perspective's shading and stair breaks run at 45° too.
+  - 7184's bay is found.
+  - Hollow faces run straight: faces drifting across the grid are a wall at another angle, so a chain of faces is cut where it turns into one.
+- **Door swings fit a circle.** The ink read as a swing must fit a circle about the hinge, about the door's width across (a least-squares fit). The corner of a box (a window well, a cupboard), a callout and dimension text bend through the same radii, but not round the hinge.
+  - A door drawn opened 45° or 60° has its leaf where its swing ends.
+  - A pair of doors needs leaves of 360 mm or more, wider than a cupboard's.
+- **Windows in hollow walls.** Faces run on across a window drawn between them (glass lines, or glass run into the faces), so a wall that's mostly window is still one, and the window is left open to be read.
+  - A window's frame and glass drawn close read as a bar thinner than the wall. The bar's runs are the windows, so a mullion drawn in outline splits them.
+  - Lines between a wall's faces must be no heavier than the faces to be a veneer or a cavity; heavier ones are glass.
+- **Less read as walls.**
+  - A line is one wall's face: where two runs of faces share a line (a wall, and the closet beside it read up to its rod or shelf), the one half as wide again is dropped, unless one run spans both (a veneer).
+  - A thinner band inside a thicker wall (a sill) is dropped, and so are bands along the picture's edge (a scanner's dark margin, 15 px on 7184).
+- **The plan** is the drawing that weighs most: its solid wall by length and twice by thickness, scaled by the share of its walls not crowded by parallel bands.
+  - A frame's rules and shelves are long and thin, and a perspective's hatching crowds itself.
+  - A band only crowds one of up to twice its weight, so a shelf drawn fine beside a wall leaves the wall counted.
+  - An end short of a wall by less than an opening runs on to it, unless either is crowded.
+- **Truth fixes** found by checking the scans: 7184's bay had the windows in its sides left out and its centrelines 5 px off their faces; 7213's wall between the bedrooms was 10 px off.
+
+| Plan | Walls drawn    | Walls found | Wall precision | Doors and windows found | Their precision |
+| ---- | -------------- | ----------- | -------------- | ----------------------- | --------------- |
+| 7048 | solid          | 96%         | 96%            | 21 of 21                | 95%             |
+| 7049 | solid          | 100%        | 96%            | 11 of 11                | 85%             |
+| 7181 | hollow         | 71%         | 74%            | 8 of 17                 | 37%             |
+| 7184 | hollow, veneer | 74%         | 77%            | 11 of 24                | 44%             |
+| 7213 | hollow         | 83%         | 65%            | 7 of 12                 | 35%             |
+
+Across the five plans, 85% of walls are found (82% before), against the 90% target. The floors rose with the scores; the build fails under 83% across the plans.
+
+The passes at 45° make recognition take half as long again: 2.3 to 4.2 s a plan in the benchmark.
+
+**Verified:** 700 unit tests, among them 6 new ones, and the Playwright suite (45 tests).
+
+- A door drawn opened 60°, read with its leaf where its swing ends.
+- A dark margin along the picture's edges, left out.
+- A box with a corner cut at 45°, drawn solid and hollow, with the bay found and joined at both ends; strokes at 45° beside it left out.
+- A hollow wall whose faces run on across a window drawn as a bar: two windows read, either side of a mullion drawn in outline.
+
+**Not yet:**
+
+- The hollow plans are short of the target, at 71 to 83% of walls:
+  - walls broken where a callout or a jamb's nib crosses them;
+  - closets;
+  - 7184's bay back, broken by a dimension line drawn close to it.
+- About half the doors and windows in hollow walls are found, and under half of what's read as one is right: swings broken by text, partial arcs that fit a circle off the hinge, windows drawn as one line.
+- Some counters and fixtures drawn with two lines still read as walls (wall precision 65 to 77% on the hollow plans).
+- Walls at other angles and curved walls aren't found. A wall at 45° reads a pixel thinner each side; settling thicknesses puts it with its neighbours.
+- 7049's opening precision slipped from 87% to 85%.
 - Everything slice 1 left: no scale or room names from the drawing's text, no quick fixes in the review, no correction of phone photos, no vector reading of PDF pages.
 
 ## M5: Presentation and documentation

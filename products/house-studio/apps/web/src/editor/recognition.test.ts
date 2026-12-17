@@ -19,10 +19,13 @@ import type { InkMap } from "./trace";
 type Shape =
   | { kind: "rect"; x0: number; y0: number; x1: number; y1: number }
   | { kind: "arc"; centre: Vec2; radius: number; from: number; to: number }
-  | { kind: "line"; a: Vec2; b: Vec2 };
+  | { kind: "line"; a: Vec2; b: Vec2; width: number };
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Shape => ({ kind: "rect", x0, y0, x1, y1 });
-const line = (a: Vec2, b: Vec2): Shape => ({ kind: "line", a, b });
+const line = (a: Vec2, b: Vec2, width = 1.5): Shape => ({ kind: "line", a, b, width });
+/** Lines joining points in turn. */
+const polyline = (points: readonly Vec2[], width: number): Shape[] =>
+  points.slice(1).map((p, k) => line(points[k]!, p, width));
 /** A quarter circle about `centre`, angles in degrees with y down. */
 const arc = (centre: Vec2, radius: number, from: number, to: number): Shape => ({
   kind: "arc",
@@ -77,7 +80,7 @@ function draw(shapes: readonly Shape[], turn = 0): InkMap {
         0,
         Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / (ab[0] ** 2 + ab[1] ** 2)),
       );
-      return distance(p, [a[0] + ab[0] * t, a[1] + ab[1] * t]) <= 0.75;
+      return distance(p, [a[0] + ab[0] * t, a[1] + ab[1] * t]) <= shape.width / 2;
     }
     const d = distance(p, shape.centre);
     const angle = Math.atan2(p[1] - shape.centre[1], p[0] - shape.centre[0]);
@@ -179,6 +182,94 @@ describe("recognizePlan", () => {
   it("finds nothing on a page of lines and lettering", () => {
     expect(recognizePlan(draw(PLAN.slice(-17)), OPTIONS).walls).toEqual([]);
   });
+
+  it("reads a door drawn opened 60°, its leaf where its swing ends", () => {
+    const opened = PLAN.map((shape) =>
+      shape.kind === "arc" && shape.centre[0] === 450
+        ? arc([450, 435], 90, -60, 0)
+        : shape.kind === "line" && shape.a[0] === 450 && shape.b[1] === 345
+          ? line([450, 435], [450 + 45, 435 - 90 * Math.sin(Math.PI / 3)])
+          : shape,
+    );
+    const front = wallThrough(recognizePlan(draw(opened), OPTIONS).walls, [345, 442.5])!;
+    expect(front.openings).toHaveLength(1);
+    expect(front.openings[0]).toMatchObject({ category: "door", double: false });
+    expect(front.openings[0]!.width).toBeCloseTo(90, -1);
+  });
+
+  it("leaves out a dark margin along the picture's edges", () => {
+    const found = recognizePlan(draw([...PLAN, rect(0, 475, 800, 500), rect(775, 0, 800, 500)]), OPTIONS);
+    expect(found.walls).toHaveLength(5);
+    expect(found.bounds![1][0]).toBeLessThan(700);
+  });
+});
+
+/**
+ * A box of 150 mm walls with its front right corner cut off at 45°, drawn solid and hollow (each wall two
+ * 2 px faces, 13 px apart), and a fan of thick strokes at 45° beside it, like a perspective's shading.
+ */
+const CUT = 199;
+const BAY_SOLID: Shape[] = polyline(
+  [
+    [57.5, 57.5],
+    [642.5, 57.5],
+    [642.5, 442.5 - CUT],
+    [642.5 - CUT, 442.5],
+    [57.5, 442.5],
+    [57.5, 57.5],
+  ],
+  15,
+);
+const INNER = 13 * Math.SQRT2 - 13; // how much further the inner face's corners stand from the cut
+const BAY_HOLLOW: Shape[] = [
+  ...polyline(
+    [
+      [51, 51],
+      [649, 51],
+      [649, 449 - CUT],
+      [649 - CUT, 449],
+      [51, 449],
+      [51, 51],
+    ],
+    2,
+  ),
+  ...polyline(
+    [
+      [64, 64],
+      [636, 64],
+      [636, 449 - CUT - INNER],
+      [649 - CUT - INNER, 436],
+      [64, 436],
+      [64, 64],
+    ],
+    2,
+  ),
+];
+
+describe("recognizePlan, walls at 45°", () => {
+  for (const [kind, shapes] of [
+    ["solid", BAY_SOLID],
+    ["hollow", BAY_HOLLOW],
+  ] as const)
+    it(`finds a wall at 45° drawn ${kind}, joined to the walls either end`, () => {
+      const { walls } = recognizePlan(draw(shapes), OPTIONS);
+      expect(walls).toHaveLength(5);
+      const bay = wallThrough(walls, [642.5 - CUT / 2, 442.5 - CUT / 2])!;
+      expect(bay).toBeDefined();
+      // A pixel thinner each side, where a staircase edge runs across the grid; settled with its neighbours.
+      expect(Math.abs(bay.thickness - 15)).toBeLessThanOrEqual(2);
+      const ends = [bay.start, bay.end].sort((p, q) => p[0] - q[0]);
+      expect(distance(ends[0]!, [642.5 - CUT, 442.5])).toBeLessThan(4);
+      expect(distance(ends[1]!, [642.5, 442.5 - CUT])).toBeLessThan(4);
+    });
+
+  it("leaves out strokes at 45° that don't close a corner", () => {
+    const shading = Array.from({ length: 8 }, (_, i) =>
+      line([670 + i * 14, 60], [670 + i * 14 + 100, 160], 8),
+    );
+    const { walls } = recognizePlan(draw([...BAY_SOLID, ...shading]), OPTIONS);
+    expect(walls).toHaveLength(5);
+  });
 });
 
 /**
@@ -261,6 +352,37 @@ describe("hollowWalls", () => {
 
 describe("recognizePlan, walls drawn hollow", () => {
   const found = recognizePlan(draw(HOLLOW), OPTIONS);
+
+  it("reads windows drawn between faces that run on across them, either side of a mullion", () => {
+    // The back wall's faces run on across its window, drawn as a bar between them, broken at a mullion
+    // drawn in outline, with its frame's ends drawn across the wall.
+    const windows = HOLLOW.filter(
+      (shape) => !(shape.kind === "rect" && shape.y1 <= 65) && shape.kind !== "line",
+    )
+      .concat(HOLLOW.filter((shape) => shape.kind === "line" && shape.a[1] !== 56 && shape.a[1] !== 59))
+      .concat([
+        rect(50, 50, 650, 52),
+        rect(63, 63, 347, 65),
+        rect(353, 63, 637, 65),
+        rect(345, 65, 347, 200),
+        rect(353, 65, 355, 200),
+        rect(345, 198, 355, 200),
+        rect(399, 52, 401, 63),
+        rect(519, 52, 521, 63),
+        rect(400, 54, 458, 60),
+        rect(462, 54, 520, 60),
+        rect(458, 52, 459, 63),
+        rect(461, 52, 462, 63),
+      ]);
+    const back = wallThrough(recognizePlan(draw(windows), OPTIONS).walls, [200, 57.5])!;
+    expect(back).toBeDefined();
+    expect(distance(back.start, back.end)).toBeCloseTo(585, -1);
+    const read = back.openings.map((o) => [o.category, Math.round(pointAlong(back, o.offset)[0] / 10)]);
+    expect(read.sort()).toEqual([
+      ["window", 43],
+      ["window", 49],
+    ]);
+  });
 
   it("finds the same walls, as thick as their faces are apart", () => {
     expect(found.walls).toHaveLength(5);

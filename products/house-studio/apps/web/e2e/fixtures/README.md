@@ -18,6 +18,6 @@ Each scan's `.truth.json` is its plan's ground truth for the recognition benchma
 - each wall's centreline with the doors and windows in it, as spans along it;
 - boxes to ignore: things a person wouldn't model as walls, such as fireplaces, closet fronts, porches and decks.
 
-Only the plan to be built is in the truth: 7049's future wing, 7181's basement plan and 7213's foundation and electrical plans are left out, so walls found in them count against precision. 7184's bay is in it, though recognition doesn't find walls at 45° yet.
+Only the plan to be built is in the truth: 7049's future wing, 7181's basement plan and 7213's foundation and electrical plans are left out, so walls found in them count against precision. 7184's bay is in it, with the windows in its sides.
 
-When recognition finds something real that the truth leaves out, fix the truth after checking the scan, not the scoring.
+When recognition finds something real that the truth leaves out, fix the truth after checking the scan, not the scoring. Fixed so far: 7184's bay (the windows in its sides were left out, and its walls' centrelines were 5 px off their faces) and 7213's wall between the bedrooms (10 px off).

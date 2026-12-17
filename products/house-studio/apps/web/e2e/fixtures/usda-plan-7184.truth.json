@@ -7,7 +7,7 @@
     {
       "id": "utility, back",
       "from": [440, 521],
-      "to": [742, 521],
+      "to": [736, 521],
       "openings": [{ "kind": "window", "at": [550, 640] }]
     },
     { "id": "utility, side", "from": [440, 521], "to": [440, 909], "openings": [] },
@@ -23,17 +23,27 @@
       "to": [739, 909],
       "openings": [{ "kind": "door", "at": [785, 890] }]
     },
-    { "id": "bay, left", "from": [742, 521], "to": [829, 436], "openings": [] },
+    {
+      "id": "bay, left",
+      "from": [736, 521],
+      "to": [823, 436],
+      "openings": [{ "kind": "window", "at": [756, 802] }]
+    },
     {
       "id": "bay, back",
-      "from": [829, 436],
-      "to": [1027, 436],
+      "from": [823, 436],
+      "to": [1035, 436],
       "openings": [{ "kind": "door", "at": [835, 1021] }]
     },
-    { "id": "bay, right", "from": [1027, 436], "to": [1113, 521], "openings": [] },
+    {
+      "id": "bay, right",
+      "from": [1035, 436],
+      "to": [1121, 521],
+      "openings": [{ "kind": "window", "at": [1054, 1099] }]
+    },
     {
       "id": "back",
-      "from": [1113, 521],
+      "from": [1121, 521],
       "to": [2492, 521],
       "openings": [
         { "kind": "window", "at": [1477, 1571] },
