@@ -54,6 +54,15 @@
     { "id": "linen closet, back", "from": [610, 1446], "to": [692, 1446], "openings": [] },
     { "id": "linen closet, side", "from": [692, 1446], "to": [694, 1594], "openings": [] }
   ],
+  "rooms": [
+    { "name": "Kitchen", "at": [335, 1388] },
+    { "name": "Dining", "at": [459, 1554] },
+    { "name": "Living room", "at": [1139, 1450] },
+    { "name": "Bath", "at": [639, 1066] },
+    { "name": "Bed alcove", "at": [1170, 1056] },
+    { "name": "Closet", "at": [805, 1205] },
+    { "name": "Linen", "at": [653, 1489] }
+  ],
   "ignore": [
     { "what": "broom closet front", "box": [230, 1040, 260, 1168] },
     { "what": "closet front", "box": [695, 1136, 840, 1160] },

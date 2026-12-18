@@ -79,7 +79,7 @@ import {
 } from "../domain/underlays";
 import { wallAngle, wallLength } from "../domain/walls";
 import type { UnderlayStep } from "../editor/tools";
-import { keptWalls, pictureScaleSet } from "../editor/planRecognition";
+import { keptRooms, keptWalls } from "../editor/planRecognition";
 import { UNSURE } from "../editor/recognition";
 import type { Editor } from "../editor/Editor";
 import { useEditor } from "../editor/context";
@@ -2082,23 +2082,22 @@ function UnderlayInspector({ underlay }: { underlay: UnderlayEntity }) {
 }
 
 /**
- * Find walls for a picture (ADR 0015), once its scale is set; then, while what was found is reviewed, how
- * much of it will be made, with Make walls and Cancel.
+ * Find walls for a picture (ADR 0015), which reads the scale from its dimensions if it isn't set (ADR 0016);
+ * then, while what was found is reviewed, how much of it will be made, with Make walls and Cancel.
  */
 function FindWalls({ underlay }: { underlay: UnderlayEntity }) {
   const editor = useEditor();
   const review = useSignal(editor.review);
   const mine = review?.underlay === underlay.id ? review : null;
   if (!mine) {
-    const scaled = pictureScaleSet(underlay);
     return (
       <div>
         <Button
-          variant={scaled ? "primary" : "default"}
+          variant="primary"
           icon="wall"
           data-testid="underlay-find-walls"
-          title={scaled ? "Find walls" : "Set the scale first"}
-          disabled={!scaled || editor.underlayStatus(underlay) !== "ready"}
+          title="Find walls"
+          disabled={editor.underlayStatus(underlay) !== "ready"}
           onClick={() => editor.findWalls(underlay.id)}
         >
           Find walls
@@ -2114,8 +2113,11 @@ function FindWalls({ underlay }: { underlay: UnderlayEntity }) {
     );
   const kept = keptWalls(mine);
   const openings = kept.flatMap((w) => w.openings);
+  const rooms = keptRooms(mine);
   const unsure =
-    kept.filter((w) => w.confidence < UNSURE).length + openings.filter((o) => o.confidence < UNSURE).length;
+    kept.filter((w) => w.confidence < UNSURE).length +
+    openings.filter((o) => o.confidence < UNSURE).length +
+    rooms.filter((r) => r.confidence < UNSURE).length;
   return (
     <>
       <h4 className="inspector__subhead">Found</h4>
@@ -2128,6 +2130,20 @@ function FindWalls({ underlay }: { underlay: UnderlayEntity }) {
         <dd data-testid="review-doors">{openings.filter((o) => o.category !== "window").length}</dd>
         <dt>Windows</dt>
         <dd data-testid="review-windows">{openings.filter((o) => o.category === "window").length}</dd>
+        {mine.rooms.length ? (
+          <>
+            <dt>Room names</dt>
+            <dd data-testid="review-rooms">
+              {rooms.length} of {mine.rooms.length}
+            </dd>
+          </>
+        ) : null}
+        {mine.scaleFrom !== null ? (
+          <>
+            <dt>Scale</dt>
+            <dd data-testid="review-scale">From {mine.scaleFrom} dimensions</dd>
+          </>
+        ) : null}
         {unsure ? (
           <>
             <dt>To check</dt>

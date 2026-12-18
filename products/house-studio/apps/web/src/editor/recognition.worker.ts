@@ -1,20 +1,13 @@
-import { recognizePicture, type Recognition, type RecognitionOptions } from "./recognition";
-
-interface Input {
-  readonly luminance: Uint8Array;
-  readonly width: number;
-  readonly height: number;
-  readonly options: RecognitionOptions;
-}
+import { readPicture, type PictureInput, type PictureReading } from "./pictureReading";
 
 /** The worker's side of its global scope. */
 const scope = globalThis as unknown as {
-  onmessage: ((e: MessageEvent<Input>) => void) | null;
-  postMessage(message: Recognition): void;
+  onmessage: ((e: MessageEvent<PictureInput>) => void) | null;
+  postMessage(message: PictureReading): void;
 };
 
-/** Floor-plan recognition off the main thread (ADR 0015): a picture in, what was found in it out. */
-scope.onmessage = (e) => {
-  const { luminance, width, height, options } = e.data;
-  scope.postMessage(recognizePicture(luminance, width, height, options));
-};
+/**
+ * Floor-plan recognition off the main thread (ADR 0015, 0016): a picture in; its room names, its scale if it
+ * wasn't set, and its walls, doors and windows out.
+ */
+scope.onmessage = (e) => scope.postMessage(readPicture(e.data));

@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-18 (M4 slice 4: the hollow plans to 90%)
+Status: Draft · Last updated: 2026-12-18 (M4 slice 5: the scale and room names from the drawing)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -1015,6 +1015,63 @@ Recognition takes about as long as before, 2.4 to 4.3 s a plan in the benchmark.
 - 7049's wall precision slipped from 96% to 95%.
 - Walls at other angles and curved walls aren't found.
 - Everything slice 1 left: no scale or room names from the drawing's text, no quick fixes in the review, no correction of phone photos, no vector reading of PDF pages.
+
+### Slice 5: The scale and room names from the drawing ✔ (2026-12-18)
+
+Slices 1 to 4 left the user two steps the drawing itself answers: setting the scale before Find walls, and naming the rooms. This slice reads both from the plan's lettering, in the browser and with no OCR library ([ADR 0016](../../../docs/decisions/0016-reading-room-names-and-scale-from-a-plans-lettering.md)).
+
+- **Reading lettering** (`editor/lettering.ts`, `glyphs.ts`, pure, in the recognition worker):
+  - Long straight lines are taken out, so letters touching them stand alone. Letter-sized pieces are chained into lines along the page, up it and down it.
+  - Characters are compared with single-stroke capitals and digits fitted to their box. Foot and inch marks, hyphens and a fraction's small digits are told by size and place, and pieces a scan's blur has joined are split.
+  - A line is read whole: a dimension (feet and inches with fractions, millimetres or metres), a room's size, or words from a plan's vocabulary (`roomNames.ts`). The grammar and the vocabulary settle O and 0, B and 8, I and 1.
+  - Room names are phrases from that vocabulary, the longest first ("LIVING ROOM", not "LIVING" and a stray "ROOM"), on one line or over two. Each gives the name a room takes: "BED ROOM" is Bedroom, "CLO." is Closet.
+- **The scale from the dimensions** (`editor/dimensionScale.ts`): each dimension is measured along its line, between the lines crossing it at its ends, where arrowheads, ticks and dots count for more. The scale is the one most dimensions agree on within 1.5%, two at least. A scale at which the lettering wouldn't be lettering-sized is refused.
+- **Find walls without Set scale.** It's offered as soon as a picture has loaded.
+  - With no scale set, it reads one from the dimensions first and sets it as an undo step of its own, then measures the walls at it. The panel says how many dimensions it came from. Where too few agree, it asks for Set scale, as before.
+  - The review shows each room name read within the walls found: its lettering boxed and the name below it. A click leaves a name out or puts it back, and the panel counts the names kept.
+  - Make walls names the rooms the walls enclose. Each new room takes the name lettered in it, a room's name before a closet's. Names that repeat are numbered in reading order ("Bedroom 1", "Bedroom 2"), except closets, linen cupboards, stores, pantries and porches. Rooms already there keep their names.
+- **Found walls join where their bands touch.** Make walls, for pictures and DXF drawings, moves an end that stops short of a wall or pokes past it, within half of each thickness, onto that wall, and closes a corner where both ends stop short (`joinFoundEnds`). Those walls had overlapped without joining, which left the rooms either side open.
+- **The benchmark reads lettering too.** Each truth file lists the plan's room names where they're lettered, 50 across the five plans.
+- Also: the `recognize` usage event counts room names and says whether the scale was read, as the Privacy note and ADR 0014 now say. The test hook's `review()` has the names and how many dimensions the scale came from.
+
+| Plan | Room names read | Their precision | Scale read                   |
+| ---- | --------------- | --------------- | ---------------------------- |
+| 7048 | 9 of 10         | 100%            | 1.5% off, from 3 dimensions  |
+| 7049 | 7 of 7          | 100%            | not read: too few agree      |
+| 7181 | 8 of 11         | 100%            | 0.6% off, from 11 dimensions |
+| 7184 | 14 of 14        | 100%            | 2.2% off, from 17 dimensions |
+| 7213 | 5 of 8          | 83%             | 1.5% off, from 10 dimensions |
+
+Across the five plans, 43 of 50 room names are read (86%), and every scale read is within 2.2% of the truth's. Hand-drafted sheets aren't drawn exactly to scale: 7184's dimensions along its rooms add up to 2% more than its overall 60'-0", which the truth's scale comes from. Each plan has floors a little under its scores, and a scale read must be within 3%; 7049's must not be read wrong. Reading the lettering adds 1.2 to 1.7 s a plan.
+
+**Verified:** 739 unit tests, among them 28 new ones and the lettering benchmark's five plans, and the Playwright suite (46 tests).
+
+- Lettering: dimensions in feet and inches with their marks and fractions, in millimetres, lettered up the page, and with digits a scan's blur joined; room names of one word or two and over two lines; nothing read on a page with no lettering; the longest phrase first; which names are numbered.
+- The scale: a dimension measured between its extension lines; the scale most agree on, along and up the page; one that doesn't agree left out, and none from one alone; none at which the lettering wouldn't be lettering-sized.
+- Rooms named by the labels inside them; repeats numbered in reading order, but not closets; a name a room already has numbered; a room's name before a closet's; rooms already there left alone.
+- Room names in the plan, turned with the walls and left out beyond the walls found; picked, left out and drawn in the review.
+- Found walls joined: a wall stopping short or poking past, a corner where both stop short, a wall already drawn joined onto; ends out of reach, ends a wall meets, walls along one another and short walls left alone.
+- 1 new Playwright test, on the 7048 scan with no scale set:
+  - Find walls reads the scale from the dimensions, within 3% of the 28' front's, as an undo step of its own;
+  - at least 8 room names, among them Kitchen, Bath, Bedroom, Hall and Closet, are drawn for review;
+  - a click leaves the bath's name out;
+  - Make walls names Bedroom 1 and Bedroom 2, and the bath stays unnamed;
+  - undo takes the walls back, then the scale.
+
+Checked by eye in the built-in browser, dark theme:
+
+- 7048 with no scale set: the scale read from 3 dimensions, then 51 walls, 13 doors, 19 windows and 10 room names in the review. Make walls closed 9 rooms; both bedrooms, the bath and a closet took their names.
+- 7184: the scale read from 17 dimensions and all 14 room names. Make walls closed 3 rooms.
+
+**Not yet:**
+
+- Names only reach rooms that close, and on the hollow plans few do: 3 on 7184. Walls read twice side by side (a veneer read as a second wall) and walls missed round a fireplace or a chimney leave rooms open, and so does 7048's living room. Quick fixes in the review (join, extend, split) are the next need.
+- Names missed: 7048's LIVING ROOM, drawn faint; 7181's LAUNDRY, LINEN and COATS; 7213's UTILITY and BATHROOM, and its KITCHEN & over DINING AREA, read as Dining area.
+- The vocabulary is English. Lower case, script and lettering at other angles aren't read.
+- 7049 letters few dimensions, its longest across shrubs, so its scale isn't read and it needs Set scale.
+- Find walls reads the lettering when the scale is set too, for the names: 1.2 to 1.7 s more.
+- Room sizes ("12'-0" x 14'-6"") are read but not used to check the scale or the rooms.
+- Everything slice 4 left: three walls not found, doors and windows in hollow walls, counters read as walls in 7213, walls at other angles, no correction of phone photos, no vector reading of PDF pages.
 
 ## M5: Presentation and documentation
 

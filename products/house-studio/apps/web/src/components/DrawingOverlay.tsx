@@ -89,12 +89,8 @@ export function DrawingOverlay({ view }: { view: EditorView }) {
     <div className="draw-overlay" aria-hidden>
       <svg className="draw-overlay__svg">
         {found.map((shape, i) => {
-          const points = shape.points
-            .map((p) => {
-              const s = at(p);
-              return `${s.x},${s.y}`;
-            })
-            .join(" ");
+          const screen = shape.points.map((p) => at(p));
+          const points = screen.map((s) => `${s.x},${s.y}`).join(" ");
           const className = [
             `draw-overlay__found draw-overlay__found--${shape.kind}`,
             shape.unsure ? "is-unsure" : "",
@@ -103,10 +99,20 @@ export function DrawingOverlay({ view }: { view: EditorView }) {
           ]
             .filter(Boolean)
             .join(" ");
-          return shape.kind === "line" ? (
-            <polyline key={`found-${i}`} className={className} points={points} />
-          ) : (
-            <polygon key={`found-${i}`} className={className} points={points} />
+          if (shape.kind === "line")
+            return <polyline key={`found-${i}`} className={className} points={points} />;
+          if (shape.kind !== "name")
+            return <polygon key={`found-${i}`} className={className} points={points} />;
+          // A room's name: its lettering's box, and the name it gives the room just below it.
+          const x = screen.reduce((sum, s) => sum + s.x, 0) / screen.length;
+          const y = Math.max(...screen.map((s) => s.y));
+          return (
+            <g key={`found-${i}`} className={className} data-testid="review-room">
+              <polygon points={points} />
+              <text x={x} y={y + 4} dominantBaseline="hanging" textAnchor="middle">
+                {shape.text}
+              </text>
+            </g>
           );
         })}
         {shapes.map((shape, i) => (

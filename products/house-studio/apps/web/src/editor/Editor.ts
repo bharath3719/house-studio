@@ -35,6 +35,7 @@ import {
   dot,
   fromAngle,
   intersectPolygons,
+  normalize,
   regionArea,
   scale,
   sub,
@@ -149,7 +150,7 @@ import {
   wallUnderEdge,
   type RoofShapeName,
 } from "../domain/roofs";
-import { planRooms, reconcileRooms } from "../domain/rooms";
+import { planRooms, reconcileRooms, type RoomLabel } from "../domain/rooms";
 import {
   clampSplit,
   flippedStair,
@@ -263,6 +264,7 @@ import {
 } from "../domain/wallTypes";
 import {
   crossingsAlong,
+  joinFoundEnds,
   planEndpointMove,
   planWallMove,
   solveWallGraph,
@@ -297,15 +299,17 @@ import { traceAt } from "./trace";
 import { UnderlayDrawings } from "./underlayDrawings";
 import { UnderlayImages } from "./underlayImages";
 import {
+  keptRooms,
   keptWalls,
   pictureScaleSet,
   recognitionInPlan,
-  recognitionOptions,
+  roomsInPlan,
   startRecognition,
   toggleReviewItem,
   type RecognitionReview,
   type ReviewItem,
 } from "./planRecognition";
+import { numberedName } from "./roomNames";
 import { UnderlayScene } from "./underlayScene";
 import { ModelLibrary } from "./modelLibrary";
 import {
@@ -598,6 +602,8 @@ export class Editor {
   readonly review = new Signal<RecognitionReview | null>(null);
   /** Find walls at work: stops it. */
   private findingWalls: { cancel: () => void } | null = null;
+  /** Names for the rooms Make walls encloses (ADR 0016), while it commits: `keepRooms` gives them to new rooms. */
+  private roomLabels: { level: string; labels: RoomLabel[] } | null = null;
 
   private readonly tools: {
     select: SelectTool;
@@ -3064,13 +3070,23 @@ export class Editor {
     const existing = this.levelWalls(u.level);
     // A wall already drawn along a found one stays as it is, but takes the doors and windows found in it.
     const onExisting: { host: WallEntity; opening: FoundOpeningIn }[] = [];
-    const found = walls.filter((w) => {
+    const kept = walls.filter((w) => {
       const host = existing.find((e) => coincides(e, w, near(w)));
       if (!host) return true;
       onExisting.push(...openingsOnto(host, w, this.openings()).map((opening) => ({ host, opening })));
       return false;
     });
-    if (!found.length && !onExisting.length) return null;
+    if (!kept.length && !onExisting.length) return null;
+    // Ends that stop within a thickness of a wall join it, so rooms close; openings keep their place.
+    const found = joinFoundEnds(kept, existing).map((ends, i): FoundWallIn => {
+      const w = kept[i]!;
+      const dir = normalize(sub(w.end, w.start));
+      const shift = dot(sub(w.start, ends.start), dir);
+      const length = distance(ends.start, ends.end);
+      const openings = w.openings.map((o) => ({ ...o, offset: o.offset + shift }));
+      const fits = openings.every((o) => o.offset - o.width / 2 >= 0 && o.offset + o.width / 2 <= length);
+      return fits ? { ...w, ...ends, openings } : w;
+    });
     // Split where walls cross, so they join there; openings go with the piece they're in.
     const pieces: { start: Vec2; end: Vec2; thickness: number; openings: FoundOpeningIn[] }[] = [];
     found.forEach((w, i) => {
@@ -3159,17 +3175,14 @@ export class Editor {
   // ── Find walls (ADR 0015) ─────────────────────────────────────
 
   /**
-   * Finds the walls, doors and windows drawn in a picture underlay, in a worker, and opens the review: the
-   * review tool, with the picture selected and shown in the plan. Needs the picture's scale set. Returns
-   * whether it started.
+   * Finds the walls, doors and windows drawn in a picture underlay and reads the room names lettered in it, in
+   * a worker, and opens the review: the review tool, with the picture selected and shown in the plan. A
+   * picture whose scale isn't set has it read from its dimensions (ADR 0016), as an undo step of its own,
+   * before its walls are measured. Returns whether it started.
    */
   findWalls(id: string): boolean {
     const u = this.store.get(id);
     if (!isUnderlay(u) || isDrawingUnderlay(u)) return false;
-    if (!pictureScaleSet(u)) {
-      this.showNotice("Set the scale first, so walls can be measured.", "error");
-      return false;
-    }
     const picture = this.images.luminance(u.asset);
     if (!picture) {
       this.showNotice("The picture hasn't loaded yet.", "error");
@@ -3180,35 +3193,69 @@ export class Editor {
     if (this.viewMode === "3d") this.setViewMode("plan");
     this.finishToolWork();
     if (this.tool.id !== "select") this.setTool("select");
-    const empty = { walls: [], turn: 0, droppedWalls: new Set<number>(), droppedOpenings: new Set<string>() };
+    const empty = {
+      walls: [],
+      turn: 0,
+      droppedWalls: new Set<number>(),
+      droppedOpenings: new Set<string>(),
+      rooms: [],
+      droppedRooms: new Set<number>(),
+      scaleFrom: null,
+    };
     this.review.set({ underlay: id, status: "finding", seconds: 0, ...empty });
     this.setTool("review");
     this.setSelection([id]);
     const started = performance.now();
+    const scaled = pictureScaleSet(u);
     const run = startRecognition({
       luminance: picture.data,
       width: picture.width,
       height: picture.height,
-      options: recognitionOptions(u.scale * picture.scale),
+      mmPerPx: scaled ? u.scale * picture.scale : null,
     });
     this.findingWalls = run;
     run.result.then(
-      (recognition) => {
+      (reading) => {
         if (this.findingWalls !== run) return;
         this.findingWalls = null;
-        const now = this.store.get(id);
+        let now = this.store.get(id);
         if (!isUnderlay(now)) {
           this.cancelReview();
           return;
         }
-        const { walls, turn } = recognitionInPlan(now, recognition, picture.scale);
+        let scaleFrom: number | null = null;
+        if (!scaled) {
+          // The scale the walls were measured at, read from the dimensions: the picture takes it.
+          const read = reading.scale;
+          const patch = read && scaledAbout(now, now.position, read.mmPerPx / picture.scale / now.scale);
+          const [minScale, maxScale] = scaleLimits(now);
+          if (
+            !read ||
+            !reading.recognition ||
+            !patch ||
+            !(patch.scale >= minScale && patch.scale <= maxScale)
+          ) {
+            this.cancelReview();
+            this.showNotice("Couldn't read the scale from the dimensions. Set the scale first.", "error");
+            return;
+          }
+          this.transact("Set underlay scale from its dimensions", (tx) => tx.update(id, patch));
+          now = this.store.get(id);
+          if (!isUnderlay(now)) return;
+          scaleFrom = read.dimensions.length;
+        }
+        const { walls, turn } = reading.recognition
+          ? recognitionInPlan(now, reading.recognition, picture.scale)
+          : { walls: [], turn: 0 };
         if (!walls.length) {
           this.cancelReview();
           this.showNotice("No walls found in this picture.", "error");
           return;
         }
+        const rooms = roomsInPlan(now, reading.rooms, picture.scale, turn, walls);
         const seconds = Math.round((performance.now() - started) / 100) / 10;
-        this.setReview({ ...empty, underlay: id, status: "ready", walls, turn, seconds });
+        this.setReview({ ...empty, underlay: id, status: "ready", walls, turn, rooms, scaleFrom, seconds });
+        if (scaleFrom !== null) this.showNotice(`Scale read from ${scaleFrom} dimensions.`);
       },
       (error: unknown) => {
         if (this.findingWalls !== run) return;
@@ -3221,17 +3268,18 @@ export class Editor {
     return true;
   }
 
-  /** In the review, leaves a found wall or opening out, or puts it back. */
+  /** In the review, leaves a found wall, opening or room name out, or puts it back. */
   toggleReviewed(item: ReviewItem): void {
     const review = this.review.get();
-    if (review?.status !== "ready" || !review.walls[item.wall]) return;
+    if (review?.status !== "ready" || !("room" in item ? review.rooms[item.room] : review.walls[item.wall]))
+      return;
     this.setReview(toggleReviewItem(review, item));
   }
 
   /**
    * Makes the walls the review keeps, with their openings, as one undo step (`buildFoundWalls`), turning the
-   * picture with them where they were squared to the plan, and ends the review. Returns how many walls were
-   * made.
+   * picture with them where they were squared to the plan, and ends the review. The rooms they enclose take
+   * the names the review keeps (`keepRooms`). Returns how many walls were made.
    */
   makeReviewedWalls(): number {
     const review = this.review.get();
@@ -3246,13 +3294,22 @@ export class Editor {
       this.showNotice("Every wall is left out.", "error");
       return 0;
     }
-    const made = this.buildFoundWalls(u, walls, {
-      // A wall traced by hand is within half a thickness of where it's drawn.
-      near: (w) => Math.max(5, w.thickness / 2),
-      also: (tx) => {
-        if (review.turn) tx.update(u.id, turnedAbout(u, u.position, review.turn));
-      },
-    });
+    this.roomLabels = {
+      level: u.level,
+      labels: keptRooms(review).map((r) => ({ point: r.at, name: r.name, numbered: numberedName(r.name) })),
+    };
+    let made: number | null;
+    try {
+      made = this.buildFoundWalls(u, walls, {
+        // A wall traced by hand is within half a thickness of where it's drawn.
+        near: (w) => Math.max(5, w.thickness / 2),
+        also: (tx) => {
+          if (review.turn) tx.update(u.id, turnedAbout(u, u.position, review.turn));
+        },
+      });
+    } finally {
+      this.roomLabels = null;
+    }
     if (made === null) this.showNotice("Those walls are already there.", "error");
     this.closeReview(true);
     this.setTool("select");
@@ -3290,7 +3347,9 @@ export class Editor {
         name: "recognize",
         walls: review.walls.length,
         openings,
-        leftOut: review.droppedWalls.size + review.droppedOpenings.size,
+        rooms: review.rooms.length,
+        leftOut: review.droppedWalls.size + review.droppedOpenings.size + review.droppedRooms.size,
+        scaleRead: review.scaleFrom !== null,
         made,
         seconds: review.seconds,
       });
@@ -3402,6 +3461,7 @@ export class Editor {
         rooms: this.rooms().filter((r) => r.level === level),
         names,
         ceilingHeight: defaultCeilingHeight(levels, level),
+        labels: this.roomLabels?.level === level ? this.roomLabels.labels : undefined,
       });
       edits.remove.forEach((id) => tx.delete(id));
       edits.update.forEach((patch, id) => tx.update(id, patch));

@@ -621,6 +621,35 @@
   stroke-width: 2.5;
 }
 
+/* A room's name read in the picture (ADR 0016): its lettering outlined, the name it gives below, on the plan's
+   paper so it reads over the scan. */
+.draw-overlay__found--name polygon {
+  fill: none;
+}
+
+.draw-overlay__found--name text {
+  fill: var(--found);
+  stroke: var(--plan-bg);
+  stroke-width: 3;
+  paint-order: stroke;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.draw-overlay__found--name.is-dropped text {
+  fill: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.draw-overlay__found--name.is-hot text {
+  stroke-width: 4;
+  text-decoration: underline;
+}
+
+.draw-overlay__found--name.is-dropped.is-hot text {
+  text-decoration: underline line-through;
+}
+
 /* ── Plan ──────────────────────────────────────────── */
 
 .plan {

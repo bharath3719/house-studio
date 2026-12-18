@@ -20,6 +20,7 @@ import {
   planWallMove,
   solveWallOutlines,
   endsWithin,
+  joinFoundEnds,
   wallOffsets,
 } from "./walls";
 
@@ -293,6 +294,45 @@ describe("endsWithin", () => {
     expect(endsWithin([0, 0], [4000, 0], [wall([1000, 60], [1000, -7])], 50)).toEqual([]);
     // Ending just short of where the new wall's line would be, but beyond the new wall's end.
     expect(endsWithin([0, 0], [4000, 0], [wall([5000, 3000], [5000, 20])], 50)).toEqual([]);
+  });
+});
+
+describe("joinFoundEnds", () => {
+  const loose = (start: Vec2, end: Vec2, thickness = 200) => ({ start, end, thickness });
+  const bar = loose([0, 0], [4000, 0]);
+
+  it("moves a stem stopping short of a wall, or poking past it, onto its line", () => {
+    const short = loose([1000, 3000], [1000, 140], 100);
+    const past = loose([2000, -60], [2000, 3000], 100);
+    const [, a, b] = joinFoundEnds([bar, short, past]);
+    expect(a).toEqual({ start: [1000, 3000], end: [1000, 0] });
+    expect(b).toEqual({ start: [2000, 0], end: [2000, 3000] });
+  });
+
+  it("closes a corner where both walls stop short of each other", () => {
+    const side = loose([4100, 90], [4100, 3000]);
+    const [a, b] = joinFoundEnds([loose([0, 0], [3950, 0]), side]);
+    expect(a).toEqual({ start: [0, 0], end: [4100, 0] });
+    expect(b).toEqual({ start: [4100, 0], end: [4100, 3000] });
+  });
+
+  it("joins walls already drawn without moving them", () => {
+    const [a] = joinFoundEnds([loose([1000, 3000], [1000, 120])], [bar]);
+    expect(a!.end).toEqual([1000, 0]);
+  });
+
+  it("leaves ends out of reach, ends a wall meets, walls along one another and short walls", () => {
+    const far = loose([1000, 3000], [1000, 260]);
+    expect(joinFoundEnds([bar, far])[1]!.end).toEqual([1000, 260]);
+    const met = loose([1000, 3000], [1000, 100]);
+    const meets = loose([0, 100], [2000, 100]);
+    expect(joinFoundEnds([bar, met, meets])[1]!.end).toEqual([1000, 100]);
+    const along = loose([4100, 50], [8000, 50]);
+    expect(joinFoundEnds([bar, along])[1]!.start).toEqual([4100, 50]);
+    const stub = loose([1000, 300], [1000, 150]);
+    expect(joinFoundEnds([bar, stub])[1]).toEqual({ start: [1000, 300], end: [1000, 150] });
+    // The lines cross past the end of a wall already drawn, which can't move to meet this one.
+    expect(joinFoundEnds([loose([4100, 90], [4100, 3000])], [bar])[0]!.start).toEqual([4100, 90]);
   });
 });
 

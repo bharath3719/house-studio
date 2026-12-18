@@ -258,3 +258,85 @@ describe("levels", () => {
     expect(restack([ground, first], "f", { height: 2900 }).size).toBe(0);
   });
 });
+
+describe("naming new rooms from labels (ADR 0016)", () => {
+  const level = "level-ground";
+  // Two rooms side by side: 0–4000 and 4000–8000 along x.
+  const walls = [...loop(box(8000, 4000)), createWall({ id: "p", start: [4000, 0], end: [4000, 4000] })];
+  const named = (
+    labels: { point: Vec2; name: string; numbered?: boolean }[],
+    { rooms = [] as RoomEntity[], names = [] as string[], before = [] as WallEntity[] } = {},
+  ) =>
+    reconcileRooms({
+      level,
+      before,
+      after: walls,
+      rooms,
+      names: [...names, ...rooms.map((r) => r.name)],
+      ceilingHeight: 2700,
+      labels: labels.map((l) => ({ numbered: true, ...l })),
+    })
+      .create.sort((a, b) => a.point[0] - b.point[0])
+      .map((r) => r.name);
+
+  it("names each new room by the label inside it", () => {
+    expect(
+      named([
+        { point: [6000, 2000], name: "Bedroom" },
+        { point: [1500, 2500], name: "Kitchen" },
+      ]),
+    ).toEqual(["Kitchen", "Bedroom"]);
+  });
+
+  it("numbers names that repeat in reading order, but not closets", () => {
+    expect(
+      named([
+        { point: [6000, 2000], name: "Bedroom" },
+        { point: [1000, 2000], name: "Bedroom" },
+      ]),
+    ).toEqual(["Bedroom 1", "Bedroom 2"]);
+    expect(
+      named([
+        { point: [6000, 2000], name: "Closet", numbered: false },
+        { point: [1000, 2000], name: "Closet", numbered: false },
+      ]),
+    ).toEqual(["Closet", "Closet"]);
+  });
+
+  it("numbers a name a room already has", () => {
+    expect(named([{ point: [1000, 2000], name: "Bedroom" }], { names: ["Bedroom"] })).toEqual([
+      "Bedroom 1",
+      "Room 1",
+    ]);
+  });
+
+  it("prefers a room's name to a closet's where a room has both, else the label nearer its middle", () => {
+    expect(
+      named([
+        { point: [3500, 3500], name: "Closet", numbered: false },
+        { point: [500, 500], name: "Bedroom" },
+        { point: [6000, 2000], name: "Dining" },
+        { point: [7500, 3500], name: "Kitchen" },
+      ]),
+    ).toEqual(["Bedroom", "Dining"]);
+  });
+
+  it("leaves rooms that were already there alone, and labels outside every room unused", () => {
+    const left = loop(box(4000, 4000), "l");
+    const kitchen = createRoom({ id: "k", name: "Kitchen", level, point: [2000, 2000] });
+    const edits = reconcileRooms({
+      level,
+      before: left,
+      after: walls,
+      rooms: [kitchen],
+      names: ["Kitchen"],
+      ceilingHeight: 2700,
+      labels: [
+        { point: [2000, 2000], name: "Bedroom", numbered: true },
+        { point: [20_000, 2000], name: "Hall", numbered: true },
+      ],
+    });
+    expect(edits.create.map((r) => r.name)).toEqual(["Room 1"]);
+    expect(edits.remove).toEqual([]);
+  });
+});

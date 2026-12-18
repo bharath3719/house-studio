@@ -232,7 +232,10 @@ function exposeTestHook(editor: Editor) {
         level: w.level,
         flipped: w.flipped,
       })),
-    /** Find walls' review, if one is open: its status, the walls found and what's left out (ADR 0015). */
+    /**
+     * Find walls' review, if one is open: its status, the walls and room names found and what's left out, and
+     * how many dimensions the scale was read from (ADR 0015, 0016).
+     */
     review: () => {
       const review = editor.review.get();
       return review
@@ -242,6 +245,9 @@ function exposeTestHook(editor: Editor) {
             walls: review.walls.map((w) => ({ ...w, openings: w.openings.map((o) => ({ ...o })) })),
             droppedWalls: [...review.droppedWalls],
             droppedOpenings: [...review.droppedOpenings],
+            rooms: review.rooms.map((r) => ({ name: r.name, at: r.at, confidence: r.confidence })),
+            droppedRooms: [...review.droppedRooms],
+            scaleFrom: review.scaleFrom,
           }
         : null;
     },

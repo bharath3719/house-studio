@@ -1,6 +1,7 @@
 import {
   add,
   closestPointOnSegment,
+  containsPoint,
   distance,
   perp,
   rotate,
@@ -10,41 +11,17 @@ import {
 } from "@keystone/geometry";
 import type { UnderlayEntity } from "../domain/schema";
 import { startScale, underlayToPlan } from "../domain/underlays";
+import type { ReadRoomName } from "./lettering";
 import type { FoundShape } from "./overlay";
-import { recognizePicture, UNSURE, type Recognition, type RecognitionOptions } from "./recognition";
+import { readPicture, type PictureInput, type PictureReading } from "./pictureReading";
+import { UNSURE, type Recognition } from "./recognition";
+
+export { RECOGNITION_MM, recognitionOptions } from "./pictureReading";
 
 /**
- * Floor-plan recognition for the editor (ADR 0015): what it looks for in millimetres, running it off the
- * main thread, and what it finds turned into plan walls and openings for the review.
+ * Floor-plan recognition for the editor (ADR 0015, 0016): running it off the main thread, and what it finds
+ * (walls, openings and room names) turned into the plan for the review.
  */
-
-/** What recognition looks for, mm: wall thicknesses, opening widths and the widest door leaf. */
-export const RECOGNITION_MM = {
-  minThickness: 50,
-  maxThickness: 600,
-  minOpening: 300,
-  maxOpening: 5000,
-  maxLeaf: 1200,
-  minHollow: 75,
-  maxHollow: 400,
-} as const;
-
-/** Ink thinner than this is a line whatever the scale, px. */
-const MIN_WALL_PX = 3;
-
-/** Recognition's limits in ink-map pixels, for a map with `mmPerPx` millimetres to a pixel. */
-export function recognitionOptions(mmPerPx: number): RecognitionOptions {
-  const px = (mm: number) => mm / mmPerPx;
-  return {
-    minThickness: Math.max(MIN_WALL_PX, px(RECOGNITION_MM.minThickness)),
-    maxThickness: Math.max(MIN_WALL_PX * 2, px(RECOGNITION_MM.maxThickness)),
-    minOpening: px(RECOGNITION_MM.minOpening),
-    maxOpening: px(RECOGNITION_MM.maxOpening),
-    maxLeaf: px(RECOGNITION_MM.maxLeaf),
-    minHollow: Math.max(MIN_WALL_PX * 2, px(RECOGNITION_MM.minHollow)),
-    maxHollow: Math.max(MIN_WALL_PX * 3, px(RECOGNITION_MM.maxHollow)),
-  };
-}
 
 /**
  * Whether an underlay's scale has been set, so recognition can measure walls on it: a picture's has once it
@@ -59,35 +36,28 @@ export function pictureScaleSet(u: Pick<UnderlayEntity, "pixels" | "scale" | "pa
 
 // ── Running it ──────────────────────────────────────────────
 
-/** A picture to recognize: its luminance at the ink map's size, and the limits in that map's pixels. */
-export interface RecognitionInput {
-  readonly luminance: Uint8Array;
-  readonly width: number;
-  readonly height: number;
-  readonly options: RecognitionOptions;
-}
-
 /**
- * Recognizes a picture in a Web Worker, so the editor keeps running for the second or two it takes; in place
- * where there are no workers. The luminance is handed over to the worker, not copied. `cancel` stops it.
+ * Reads a picture (`readPicture`: its lettering, its scale if it isn't set, its walls) in a Web Worker, so
+ * the editor keeps running for the few seconds it takes; in place where there are no workers. The luminance
+ * is handed over to the worker, not copied. `cancel` stops it.
  */
-export function startRecognition(input: RecognitionInput): {
-  result: Promise<Recognition>;
+export function startRecognition(input: PictureInput): {
+  result: Promise<PictureReading>;
   cancel: () => void;
 } {
   if (typeof Worker === "undefined") {
     let cancelled = false;
-    const result = new Promise<Recognition>((resolve, reject) =>
+    const result = new Promise<PictureReading>((resolve, reject) =>
       setTimeout(() => {
         if (cancelled) reject(new Error("Cancelled"));
-        else resolve(recognizePicture(input.luminance, input.width, input.height, input.options));
+        else resolve(readPicture(input));
       }, 0),
     );
     return { result, cancel: () => (cancelled = true) };
   }
   const worker = new Worker(new URL("./recognition.worker.ts", import.meta.url), { type: "module" });
-  let settle: ((error: Error | null, value?: Recognition) => void) | null = null;
-  const result = new Promise<Recognition>((resolve, reject) => {
+  let settle: ((error: Error | null, value?: PictureReading) => void) | null = null;
+  const result = new Promise<PictureReading>((resolve, reject) => {
     settle = (error, value) => {
       settle = null;
       worker.terminate();
@@ -95,7 +65,7 @@ export function startRecognition(input: RecognitionInput): {
       else resolve(value!);
     };
   });
-  worker.onmessage = (e: MessageEvent<Recognition>) => settle?.(null, e.data);
+  worker.onmessage = (e: MessageEvent<PictureReading>) => settle?.(null, e.data);
   worker.onerror = (e) => {
     e.preventDefault();
     settle?.(new Error(e.message || "Recognition failed"));
@@ -188,6 +158,58 @@ export function recognitionInPlan(
   return { walls, turn };
 }
 
+/** A room's name read in a picture, in the plan (mm). */
+export interface ReviewRoom {
+  /** The name the room it's in takes ("Living room"). */
+  readonly name: string;
+  /** The middle of its lettering. */
+  readonly at: Vec2;
+  /** The corners of its lettering's box. */
+  readonly corners: readonly Vec2[];
+  readonly confidence: number;
+}
+
+/** How far outside the walls found a room's name may be and still name a room in them, mm. */
+const ROOM_NAME_MARGIN = 300;
+
+/**
+ * Room names read in an underlay's picture, in the plan, turned with the walls by `turn` (see
+ * `recognitionInPlan`). Only names within the walls found are kept: a sheet's title block, legend and
+ * schedules letter room names too.
+ */
+export function roomsInPlan(
+  u: Pick<UnderlayEntity, "pixels" | "position" | "scale" | "rotation">,
+  rooms: readonly ReadRoomName[],
+  inkScale: number,
+  turn: number,
+  walls: readonly ReviewWall[],
+): ReviewRoom[] {
+  if (!walls.length) return [];
+  const toPlan = (p: Vec2): Vec2 => {
+    const q = underlayToPlan(u, [p[0] * inkScale, p[1] * inkScale]);
+    const r = turn ? add(u.position, rotate(sub(q, u.position), turn)) : q;
+    return [Math.round(r[0]), Math.round(r[1])];
+  };
+  const xs = walls.flatMap((w) => [w.start[0], w.end[0]]);
+  const ys = walls.flatMap((w) => [w.start[1], w.end[1]]);
+  const [x0, x1] = [Math.min(...xs) - ROOM_NAME_MARGIN, Math.max(...xs) + ROOM_NAME_MARGIN];
+  const [y0, y1] = [Math.min(...ys) - ROOM_NAME_MARGIN, Math.max(...ys) + ROOM_NAME_MARGIN];
+  return rooms.flatMap((r): ReviewRoom[] => {
+    const at = toPlan(r.at);
+    if (at[0] < x0 || at[0] > x1 || at[1] < y0 || at[1] > y1) return [];
+    const [bx0, by0, bx1, by1] = r.box;
+    const corners = (
+      [
+        [bx0, by0],
+        [bx1 + 1, by0],
+        [bx1 + 1, by1 + 1],
+        [bx0, by1 + 1],
+      ] as Vec2[]
+    ).map(toPlan);
+    return [{ name: r.name, at, corners, confidence: r.confidence }];
+  });
+}
+
 /** Thicknesses within this share of each other are one thickness drawn a little unevenly. */
 const SAME_THICKNESS = 0.15;
 /** Settled thicknesses are whole multiples of this, mm. */
@@ -241,26 +263,42 @@ export interface RecognitionReview {
   readonly droppedWalls: ReadonlySet<number>;
   /** Openings left out, as `wall:opening` indices. */
   readonly droppedOpenings: ReadonlySet<string>;
+  /** Room names read in the picture (ADR 0016), which name the rooms the walls made enclose. */
+  readonly rooms: readonly ReviewRoom[];
+  /** Room names left out, by index. */
+  readonly droppedRooms: ReadonlySet<number>;
+  /** How many dimensions the picture's scale was read from, when Find walls read it; else null. */
+  readonly scaleFrom: number | null;
   /** How long finding took, s. */
   readonly seconds: number;
 }
 
-/** A wall in a review, or one of its openings. */
-export interface ReviewItem {
-  readonly wall: number;
-  readonly opening?: number;
-}
+/** A wall in a review, one of its openings, or a room's name. */
+export type ReviewItem = { readonly wall: number; readonly opening?: number } | { readonly room: number };
 
 export const openingKey = (wall: number, opening: number): string => `${wall}:${opening}`;
 
-/** Whether a wall or opening in a review is left out: an opening is when its wall is. */
+/** Whether a wall, opening or room name in a review is left out: an opening is when its wall is. */
 export function reviewDropped(review: RecognitionReview, item: ReviewItem): boolean {
+  if ("room" in item) return review.droppedRooms.has(item.room);
   if (review.droppedWalls.has(item.wall)) return true;
   return item.opening !== undefined && review.droppedOpenings.has(openingKey(item.wall, item.opening));
 }
 
-/** The review with a wall or opening left out, or put back. */
+/** Whether two review items are the same one. */
+export function sameReviewItem(a: ReviewItem | null, b: ReviewItem | null): boolean {
+  if (!a || !b) return a === b;
+  if ("room" in a || "room" in b) return "room" in a && "room" in b && a.room === b.room;
+  return a.wall === b.wall && a.opening === b.opening;
+}
+
+/** The review with a wall, opening or room name left out, or put back. */
 export function toggleReviewItem(review: RecognitionReview, item: ReviewItem): RecognitionReview {
+  if ("room" in item) {
+    const droppedRooms = new Set(review.droppedRooms);
+    if (!droppedRooms.delete(item.room)) droppedRooms.add(item.room);
+    return { ...review, droppedRooms };
+  }
   if (item.opening === undefined) {
     const droppedWalls = new Set(review.droppedWalls);
     if (!droppedWalls.delete(item.wall)) droppedWalls.add(item.wall);
@@ -281,11 +319,35 @@ export function keptWalls(review: RecognitionReview): ReviewWall[] {
   );
 }
 
+/** The room names a review keeps. */
+export function keptRooms(review: RecognitionReview): ReviewRoom[] {
+  return review.rooms.filter((_, i) => !review.droppedRooms.has(i));
+}
+
 /**
- * The wall or opening at a plan point: the wall whose band (with `slack` mm to spare) is nearest, and the
- * opening of it the point is beside, if any.
+ * The room name, wall or opening at a plan point: a room name whose lettering it's on (with `slack` mm to
+ * spare), else the wall whose band is nearest, and the opening of it the point is beside, if any.
  */
-export function reviewItemAt(walls: readonly ReviewWall[], p: Vec2, slack: number): ReviewItem | null {
+export function reviewItemAt(
+  review: Pick<RecognitionReview, "walls" | "rooms">,
+  p: Vec2,
+  slack: number,
+): ReviewItem | null {
+  const room = review.rooms.findIndex((r) => {
+    const xs = r.corners.map((c) => c[0]);
+    const ys = r.corners.map((c) => c[1]);
+    if (p[0] < Math.min(...xs) - slack || p[0] > Math.max(...xs) + slack) return false;
+    if (p[1] < Math.min(...ys) - slack || p[1] > Math.max(...ys) + slack) return false;
+    return (
+      containsPoint(r.corners, p) ||
+      r.corners.some((c, i) => {
+        const d = closestPointOnSegment(p, c, r.corners[(i + 1) % r.corners.length]!).distance;
+        return d <= slack;
+      })
+    );
+  });
+  if (room >= 0) return { room };
+  const { walls } = review;
   let best: ReviewItem | null = null;
   let nearest = Infinity;
   walls.forEach((w, i) => {
@@ -310,6 +372,7 @@ const SWING_SEGMENTS = 12;
 export function reviewShapes(review: RecognitionReview, hover: ReviewItem | null): FoundShape[] {
   const walls: FoundShape[] = [];
   const openings: FoundShape[] = [];
+  const on = hover && "wall" in hover ? hover : null;
   review.walls.forEach((w, i) => {
     const length = distance(w.start, w.end);
     if (length < 1) return;
@@ -323,7 +386,7 @@ export function reviewShapes(review: RecognitionReview, hover: ReviewItem | null
       points: [at(0, half), at(length, half), at(length, -half), at(0, -half)],
       unsure: w.confidence < UNSURE,
       dropped: wallDropped,
-      hot: hover?.wall === i && hover.opening === undefined,
+      hot: on?.wall === i && on.opening === undefined,
     });
     w.openings.forEach((o, j) => {
       const a = o.offset - o.width / 2;
@@ -331,7 +394,7 @@ export function reviewShapes(review: RecognitionReview, hover: ReviewItem | null
       const mark = {
         unsure: o.confidence < UNSURE,
         dropped: wallDropped || review.droppedOpenings.has(openingKey(i, j)),
-        hot: hover?.wall === i && hover.opening === j,
+        hot: on?.wall === i && on.opening === j,
       };
       openings.push({
         kind: "opening",
@@ -359,5 +422,13 @@ export function reviewShapes(review: RecognitionReview, hover: ReviewItem | null
       }
     });
   });
-  return [...walls, ...openings];
+  const names = review.rooms.map((r, i): FoundShape => ({
+    kind: "name",
+    points: r.corners,
+    text: r.name,
+    unsure: r.confidence < UNSURE,
+    dropped: review.droppedRooms.has(i),
+    hot: !!hover && "room" in hover && hover.room === i,
+  }));
+  return [...walls, ...openings, ...names];
 }

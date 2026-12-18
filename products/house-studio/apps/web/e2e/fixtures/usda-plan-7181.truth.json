@@ -68,6 +68,19 @@
       "openings": [{ "kind": "door", "at": [1133, 1224] }]
     }
   ],
+  "rooms": [
+    { "name": "Dining room", "at": [1623, 606] },
+    { "name": "Kitchen", "at": [2096, 585] },
+    { "name": "Living room", "at": [1707, 1027] },
+    { "name": "Hall", "at": [2059, 1029] },
+    { "name": "Bedroom", "at": [2534, 1030] },
+    { "name": "Bath", "at": [2602, 745] },
+    { "name": "Laundry", "at": [2554, 503] },
+    { "name": "Closet", "at": [2322, 375] },
+    { "name": "Closet", "at": [2303, 912] },
+    { "name": "Linen", "at": [2298, 761] },
+    { "name": "Coats", "at": [2301, 1083] }
+  ],
   "ignore": [
     { "what": "fireplace", "box": [1400, 860, 1495, 1090] },
     { "what": "folding doors between dining room and kitchen", "box": [1820, 430, 1850, 715] },

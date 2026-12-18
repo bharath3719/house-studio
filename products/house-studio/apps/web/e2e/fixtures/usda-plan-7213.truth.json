@@ -53,6 +53,16 @@
     { "id": "between the bedrooms", "from": [1770, 952], "to": [2110, 952], "openings": [] },
     { "id": "master bedroom, side", "from": [1665, 1150], "to": [1665, 1365], "openings": [] }
   ],
+  "rooms": [
+    { "name": "Kitchen and dining area", "at": [883, 778] },
+    { "name": "Utility", "at": [1258, 691] },
+    { "name": "Bathroom", "at": [1469, 706] },
+    { "name": "Bedroom", "at": [1896, 760] },
+    { "name": "Hall", "at": [1447, 869] },
+    { "name": "Living room", "at": [1026, 1146] },
+    { "name": "Entry", "at": [1495, 1239] },
+    { "name": "Master bedroom", "at": [1898, 1146] }
+  ],
   "ignore": [
     { "what": "bedroom closet front", "box": [1655, 560, 1700, 740] },
     { "what": "closets, linen, folding partition and bedroom doors", "box": [1590, 780, 1780, 1180] },

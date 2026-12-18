@@ -2,6 +2,7 @@ import {
   add,
   angleOf,
   closestPointOnSegment,
+  cross,
   distance,
   equals,
   intersectLines,
@@ -102,6 +103,74 @@ export function endsWithin(start: Vec2, end: Vec2, walls: readonly WallEntity[],
     }
   }
   return moves;
+}
+
+/** A wall found in a drawing or a picture, not yet made: its reference line and thickness. */
+export interface LooseWall extends WallLine {
+  readonly thickness: number;
+}
+
+/** Walls meeting at less than this angle's sine (30°) are about parallel and don't join. */
+const MIN_JOIN_SINE = 0.5;
+
+/**
+ * Ends of walls found in a drawing or a picture (ADR 0011, 0015) that stop short of another wall, or poke
+ * past it, by no more than their bands overlap (half of each thickness), moved along their own walls onto the
+ * other's line: they join there, in a T, or at a corner where both ends move to where the lines cross.
+ * Recognition reads ends to the walls they meet, but settled thicknesses and squaring leave them a few
+ * centimetres off, and walls only join at shared points or where one ends on another, so the rooms either
+ * side wouldn't close.
+ *
+ * Only `found` walls move: `fixed` ones (walls already drawn) are joined onto but stay put. Ends another wall
+ * meets stay put, an end moves at most half its wall's length, and walls about parallel don't join. Of
+ * several walls in reach, an end joins the one it moves least to reach. Returns each found wall's ends.
+ */
+export function joinFoundEnds(
+  found: readonly LooseWall[],
+  fixed: readonly LooseWall[] = [],
+): { start: Vec2; end: Vec2 }[] {
+  const all = [...found, ...fixed];
+  const met = (tip: Vec2, self: number) =>
+    all.some((w, k) => k !== self && closestPointOnSegment(tip, w.start, w.end).distance <= JOIN_TOLERANCE);
+  const free = found.map((w, i) => ({ start: !met(w.start, i), end: !met(w.end, i) }));
+  return found.map((w, i) => {
+    const ends = { start: w.start, end: w.end };
+    const length = wallLength(w);
+    if (length < 1) return ends;
+    const d = sub(w.end, w.start);
+    for (const [which, at] of [
+      ["start", 0],
+      ["end", 1],
+    ] as const) {
+      if (!free[i]![which]) continue;
+      let best: { to: Vec2; move: number; other: LooseWall } | null = null;
+      for (let k = 0; k < all.length; k++) {
+        const o = all[k]!;
+        const otherLength = wallLength(o);
+        if (k === i || otherLength < 1) continue;
+        const e = sub(o.end, o.start);
+        if (Math.abs(cross(d, e)) / (length * otherLength) < MIN_JOIN_SINE) continue;
+        const hit = intersectLines(w.start, d, o.start, e);
+        if (!hit) continue;
+        const move = Math.abs(hit.s - at) * length;
+        const reach = (w.thickness + o.thickness) / 2;
+        if (move > reach || move > length / 2) continue;
+        // Where the lines cross is on the other wall, or past a free end of it that moves there too.
+        const past = Math.max(-hit.t, hit.t - 1, 0) * otherLength;
+        if (
+          past > JOIN_TOLERANCE &&
+          (k >= found.length || !free[k]![hit.t < 0 ? "start" : "end"] || past > reach)
+        )
+          continue;
+        if (!best || move < best.move) best = { to: hit.point, move, other: o };
+      }
+      if (best) {
+        const { to, other } = best;
+        ends[which] = exactly(to, [w.start, w.end], [other.start, other.end]);
+      }
+    }
+    return ends;
+  });
 }
 
 /** A point where lines cross, with a coordinate copied exactly from any of them that's vertical or horizontal. */

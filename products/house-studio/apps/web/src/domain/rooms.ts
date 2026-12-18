@@ -307,6 +307,14 @@ export function matchRooms(
   return { byFace, orphans: loose.filter((id) => !placed.has(id)) };
 }
 
+/** A name for the room around a point: a room's name read in a plan (ADR 0016). */
+export interface RoomLabel {
+  readonly point: Vec2;
+  readonly name: string;
+  /** Whether rooms of this name are numbered where there are several ("Bedroom 1"); closets aren't. */
+  readonly numbered: boolean;
+}
+
 /** Room changes that keep a level's rooms in step with its walls. */
 export interface RoomEdits {
   readonly create: RoomEntity[];
@@ -316,9 +324,9 @@ export interface RoomEdits {
 
 /**
  * Brings one level's rooms in line with its walls after they changed from `before` to `after`:
- * every enclosed area gets a room (new ones are named "Room 1", "Room 2"…), rooms keep their names
- * as walls move, a room split by a new wall keeps the part its label was in, and rooms whose area
- * is gone are removed. Each room's point moves to its area's most open point.
+ * every enclosed area gets a room (new ones are named "Room 1", "Room 2"…, or by a label inside them),
+ * rooms keep their names as walls move, a room split by a new wall keeps the part its label was in, and
+ * rooms whose area is gone are removed. Each room's point moves to its area's most open point.
  */
 export function reconcileRooms(input: {
   level: string;
@@ -329,6 +337,8 @@ export function reconcileRooms(input: {
   names: readonly string[];
   /** Ceiling height for new rooms. */
   ceilingHeight: number;
+  /** Names for new rooms, each for the room it's in (see `labelNames`). */
+  labels?: readonly RoomLabel[];
 }): RoomEdits {
   const faces = planRooms(input.after).rooms;
   const old = planRooms(input.before).rooms;
@@ -338,11 +348,12 @@ export function reconcileRooms(input: {
   };
   const match = matchRooms(faces, input.rooms, previous);
   const names = [...input.names];
+  const labelled = labelNames(faces, match.byFace, input.labels ?? [], names);
   const edits: RoomEdits = { create: [], update: new Map(), remove: [...match.orphans] };
   faces.forEach((face, f) => {
     const id = match.byFace[f];
     if (id === undefined) {
-      const name = nextName("Room", names);
+      const name = labelled.get(f) ?? nextName("Room", names);
       names.push(name);
       edits.create.push(
         createRoom({ name, level: input.level, point: face.label, ceilingHeight: input.ceilingHeight }),
@@ -353,4 +364,50 @@ export function reconcileRooms(input: {
     if (!equals(room.point, face.label, 0)) edits.update.set(id, { point: face.label });
   });
   return edits;
+}
+
+/**
+ * Names for new rooms from labels: each label names the smallest area it's in, if that area's room is new;
+ * an area with several takes a room's name before a closet's, then the one nearest its middle. Names that
+ * repeat, or that a room already has, are numbered in reading order ("Bedroom 1", "Bedroom 2"), unless
+ * they're names that aren't numbered. Pushes the names it gives onto `names`. By face index.
+ */
+function labelNames(
+  faces: readonly RoomFace[],
+  byFace: readonly (string | undefined)[],
+  labels: readonly RoomLabel[],
+  names: string[],
+): Map<number, string> {
+  const inFace = new Map<number, RoomLabel[]>();
+  for (const label of labels) {
+    let face = -1;
+    faces.forEach((r, f) => {
+      if (containsPoint(r.polygon, label.point) && (face < 0 || r.area < faces[face]!.area)) face = f;
+    });
+    if (face < 0 || byFace[face] !== undefined) continue;
+    inFace.set(face, [...(inFace.get(face) ?? []), label]);
+  }
+  const chosen = [...inFace].map(([f, ls]) => {
+    const near = (l: RoomLabel) =>
+      Math.hypot(l.point[0] - faces[f]!.label[0], l.point[1] - faces[f]!.label[1]);
+    const best = ls.reduce((a, b) =>
+      b.numbered !== a.numbered ? (b.numbered ? b : a) : near(b) < near(a) ? b : a,
+    );
+    return { face: f, label: best };
+  });
+  // Reading order: down the plan (its y runs up), then across.
+  chosen.sort((a, b) => b.label.point[1] - a.label.point[1] || a.label.point[0] - b.label.point[0]);
+  const count = new Map<string, number>();
+  for (const { label } of chosen) count.set(label.name, (count.get(label.name) ?? 0) + 1);
+  const out = new Map<number, string>();
+  for (const { face, label } of chosen) {
+    const base = label.name;
+    const taken = names.some(
+      (n) => n === base || (n.startsWith(`${base} `) && /^\d+$/.test(n.slice(base.length + 1))),
+    );
+    const name = label.numbered && (count.get(base)! > 1 || taken) ? nextName(base, names) : base;
+    names.push(name);
+    out.set(face, name);
+  }
+  return out;
 }

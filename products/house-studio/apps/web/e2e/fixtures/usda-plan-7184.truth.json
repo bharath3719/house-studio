@@ -124,6 +124,22 @@
       ]
     }
   ],
+  "rooms": [
+    { "name": "Utility", "at": [602, 791] },
+    { "name": "Carport", "at": [627, 1187] },
+    { "name": "Kitchen and dining room", "at": [1006, 705] },
+    { "name": "Living room", "at": [1111, 1135] },
+    { "name": "Bedroom", "at": [1464, 706] },
+    { "name": "Bath", "at": [1832, 583] },
+    { "name": "Closet", "at": [1689, 777] },
+    { "name": "Bath", "at": [1906, 944] },
+    { "name": "Hall", "at": [1608, 980] },
+    { "name": "Bedroom", "at": [2248, 711] },
+    { "name": "Closet", "at": [2285, 960] },
+    { "name": "Closet", "at": [1535, 1251] },
+    { "name": "Bedroom", "at": [1692, 1276] },
+    { "name": "Bedroom", "at": [2226, 1283] }
+  ],
   "ignore": [
     { "what": "deck", "box": [600, 225, 1300, 424] },
     { "what": "kitchen end panel", "box": [1290, 845, 1350, 920] },

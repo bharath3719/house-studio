@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { startScale } from "../domain/underlays";
+import type { ReadRoomName } from "./lettering";
 import {
+  keptRooms,
   keptWalls,
   pictureScaleSet,
   recognitionInPlan,
@@ -8,9 +10,12 @@ import {
   reviewDropped,
   reviewItemAt,
   reviewShapes,
+  roomsInPlan,
+  sameReviewItem,
   settleThicknesses,
   toggleReviewItem,
   type RecognitionReview,
+  type ReviewRoom,
   type ReviewWall,
 } from "./planRecognition";
 import type { Recognition } from "./recognition";
@@ -109,6 +114,49 @@ describe("recognitionInPlan", () => {
   });
 });
 
+describe("roomsInPlan", () => {
+  const read = (name: string, at: [number, number]): ReadRoomName => ({
+    name,
+    text: name.toUpperCase(),
+    at,
+    box: [at[0] - 20, at[1] - 5, at[0] + 19, at[1] + 4],
+    height: 10,
+    confidence: 0.9,
+  });
+
+  it("puts room names read in the picture in the plan, and leaves out those beyond the walls found", () => {
+    const { walls } = recognitionInPlan(picture, found(), 1);
+    // The wall runs from picture (100, 100) to (300, 100): the kitchen is beside it, the title far off.
+    const rooms = roomsInPlan(
+      picture,
+      [read("Kitchen", [200, 110]), read("Bedroom", [900, 700])],
+      1,
+      0,
+      walls,
+    );
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0]).toMatchObject({ name: "Kitchen", at: [-3000, 2900], confidence: 0.9 });
+    // Its lettering's box: 40 × 10 px at 10 mm a pixel.
+    const xs = rooms[0]!.corners.map((c) => c[0]);
+    const ys = rooms[0]!.corners.map((c) => c[1]);
+    expect(Math.max(...xs) - Math.min(...xs)).toBe(400);
+    expect(Math.max(...ys) - Math.min(...ys)).toBe(100);
+  });
+
+  it("turns names with the walls when they're squared to the plan", () => {
+    const angle = (1.5 * Math.PI) / 180;
+    const { walls, turn } = recognitionInPlan(picture, found(angle), 1);
+    const [room] = roomsInPlan(picture, [read("Kitchen", [200, 110])], 1, turn, walls);
+    const plain = roomsInPlan(picture, [read("Kitchen", [200, 110])], 1, 0, walls)[0]!;
+    expect(room!.at).not.toEqual(plain.at);
+    expect(Math.hypot(room!.at[0], room!.at[1])).toBeCloseTo(Math.hypot(plain.at[0], plain.at[1]), -1);
+  });
+
+  it("finds none without walls", () => {
+    expect(roomsInPlan(picture, [read("Kitchen", [200, 110])], 1, 0, [])).toEqual([]);
+  });
+});
+
 describe("settleThicknesses", () => {
   it("settles thicknesses within 15% of each other to their length-weighted median, in 5 mm steps", () => {
     const settled = settleThicknesses([
@@ -153,6 +201,30 @@ describe("the review", () => {
     },
     { start: [0, 0], end: [0, 4000], thickness: 100, confidence: 0.4, openings: [] },
   ];
+  const rooms: ReviewRoom[] = [
+    {
+      name: "Kitchen",
+      at: [2000, 2000],
+      corners: [
+        [1700, 1950],
+        [2300, 1950],
+        [2300, 2050],
+        [1700, 2050],
+      ],
+      confidence: 0.95,
+    },
+    {
+      name: "Closet",
+      at: [3500, 2500],
+      corners: [
+        [3300, 2450],
+        [3700, 2450],
+        [3700, 2550],
+        [3300, 2550],
+      ],
+      confidence: 0.5,
+    },
+  ];
   const review: RecognitionReview = {
     underlay: "u",
     status: "ready",
@@ -160,16 +232,45 @@ describe("the review", () => {
     turn: 0,
     droppedWalls: new Set(),
     droppedOpenings: new Set(),
+    rooms,
+    droppedRooms: new Set(),
+    scaleFrom: null,
     seconds: 1,
   };
 
   it("picks the nearest wall at a point, and the opening it's beside", () => {
-    expect(reviewItemAt(walls, [2000, 50], 0)).toEqual({ wall: 0 });
-    expect(reviewItemAt(walls, [1200, -80], 0)).toEqual({ wall: 0, opening: 0 });
-    expect(reviewItemAt(walls, [3500, 0], 0)).toEqual({ wall: 0, opening: 1 });
-    expect(reviewItemAt(walls, [40, 2000], 0)).toEqual({ wall: 1 });
-    expect(reviewItemAt(walls, [2000, 300], 0)).toBeNull();
-    expect(reviewItemAt(walls, [2000, 300], 250)).toEqual({ wall: 0 });
+    expect(reviewItemAt(review, [2000, 50], 0)).toEqual({ wall: 0 });
+    expect(reviewItemAt(review, [1200, -80], 0)).toEqual({ wall: 0, opening: 0 });
+    expect(reviewItemAt(review, [3500, 0], 0)).toEqual({ wall: 0, opening: 1 });
+    expect(reviewItemAt(review, [40, 2000], 0)).toEqual({ wall: 1 });
+    expect(reviewItemAt(review, [2000, 300], 0)).toBeNull();
+    expect(reviewItemAt(review, [2000, 300], 250)).toEqual({ wall: 0 });
+  });
+
+  it("picks a room name on its lettering, with slack round it", () => {
+    expect(reviewItemAt(review, [2100, 2000], 0)).toEqual({ room: 0 });
+    expect(reviewItemAt(review, [2000, 2120], 0)).toBeNull();
+    expect(reviewItemAt(review, [2000, 2120], 100)).toEqual({ room: 0 });
+    expect(reviewItemAt(review, [3650, 2460], 0)).toEqual({ room: 1 });
+  });
+
+  it("tells review items apart", () => {
+    expect(sameReviewItem({ room: 1 }, { room: 1 })).toBe(true);
+    expect(sameReviewItem({ room: 1 }, { wall: 1 })).toBe(false);
+    expect(sameReviewItem({ wall: 0, opening: 1 }, { wall: 0, opening: 1 })).toBe(true);
+    expect(sameReviewItem({ wall: 0 }, { wall: 0, opening: 1 })).toBe(false);
+    expect(sameReviewItem(null, null)).toBe(true);
+    expect(sameReviewItem({ wall: 0 }, null)).toBe(false);
+  });
+
+  it("leaves room names out and puts them back", () => {
+    const out = toggleReviewItem(review, { room: 1 });
+    expect(reviewDropped(out, { room: 1 })).toBe(true);
+    expect(reviewDropped(out, { room: 0 })).toBe(false);
+    expect(keptRooms(out).map((r) => r.name)).toEqual(["Kitchen"]);
+    expect(keptRooms(toggleReviewItem(out, { room: 1 }))).toHaveLength(2);
+    // Walls are left alone.
+    expect(keptWalls(out)).toHaveLength(2);
   });
 
   it("leaves walls and openings out and puts them back; an opening goes with its wall", () => {
@@ -185,7 +286,16 @@ describe("the review", () => {
 
   it("draws each wall's band, each opening's gap, a door's swing and a window's glazing", () => {
     const shapes = reviewShapes(toggleReviewItem(review, { wall: 1 }), { wall: 0, opening: 1 });
-    expect(shapes.map((s) => s.kind)).toEqual(["wall", "wall", "opening", "line", "opening", "line"]);
+    expect(shapes.map((s) => s.kind)).toEqual([
+      "wall",
+      "wall",
+      "opening",
+      "line",
+      "opening",
+      "line",
+      "name",
+      "name",
+    ]);
     expect(shapes[1]).toMatchObject({ unsure: true, dropped: true });
     expect(shapes[2]).toMatchObject({ unsure: true, dropped: false, hot: false });
     expect(shapes[4]).toMatchObject({ unsure: false, hot: true });
@@ -195,5 +305,15 @@ describe("the review", () => {
     expect(swing[0]![1]).toBeCloseTo(100, 6);
     expect(swing.at(-2)![0]).toBeCloseTo(550, 6);
     expect(swing.at(-2)![1]).toBeCloseTo(1000, 6);
+  });
+
+  it("draws each room name's lettering with the name, unsure, left out and under the pointer marked", () => {
+    const shapes = reviewShapes(toggleReviewItem(review, { room: 0 }), { room: 1 }).filter(
+      (s) => s.kind === "name",
+    );
+    expect(shapes).toEqual([
+      { kind: "name", points: rooms[0]!.corners, text: "Kitchen", unsure: false, dropped: true, hot: false },
+      { kind: "name", points: rooms[1]!.corners, text: "Closet", unsure: true, dropped: false, hot: true },
+    ]);
   });
 });

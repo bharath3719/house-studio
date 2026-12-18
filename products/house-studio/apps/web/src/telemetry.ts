@@ -32,11 +32,16 @@ export type UsageEvent =
   | { name: "import"; kind: string; ok: boolean }
   | { name: "export"; format: string; ok: boolean }
   | {
-      /** Find walls' review ended (ADR 0015): what was found, how much was left out, and whether walls were made. */
+      /**
+       * Find walls' review ended (ADR 0015, 0016): what was found, how much was left out, whether the scale was
+       * read from the dimensions, and whether walls were made.
+       */
       name: "recognize";
       walls: number;
       openings: number;
+      rooms: number;
       leftOut: number;
+      scaleRead: boolean;
       made: boolean;
       seconds: number;
     }

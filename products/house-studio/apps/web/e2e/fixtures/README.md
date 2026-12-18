@@ -10,14 +10,15 @@ Files the Playwright tests import. Keep them few and small; draw synthetic ones 
 | `usda-plan-7184.jpg` | _Floor plan of a 4-bedroom rural dwelling_, USDA Plan No. 7184 (1969, revised 1986): the floor plan, walls drawn hollow with brick veneer, a bay at 45°; reduced to 3000 × 2330 px, greyscale                          | Internet Archive item [`CAT31371076`](https://archive.org/details/CAT31371076), page image `n4`, contributed by the USDA National Agricultural Library                         | A work of the US government, so in the public domain (17 U.S.C. § 105); the archive lists it as not in copyright |
 | `usda-plan-7213.jpg` | _Floor plan of a two bedroom farmhouse_, USDA Plan No. 7213 (1976), sheet 1: the floor plan with walls drawn hollow, foundation and electrical plans, and schedules; reduced to 3000 × 2330 px, greyscale              | Internet Archive item [`CAT31371087`](https://archive.org/details/CAT31371087), page image `n3`, contributed by the USDA National Agricultural Library                         | A work of the US government, so in the public domain (17 U.S.C. § 105); the archive lists it as not in copyright |
 
-The M3 demo (`demo-m3.spec.ts`) traces `usda-plan-7048.jpg` into a house, and `recognition.spec.ts` finds its walls with Find walls.
+The M3 demo (`demo-m3.spec.ts`) traces `usda-plan-7048.jpg` into a house, and `recognition.spec.ts` finds its walls with Find walls, and its scale and room names with no scale set.
 
-Each scan's `.truth.json` is its plan's ground truth for the recognition benchmark (`benchmark/recognition.test.ts`, ADR 0015), drawn by hand from the scan in its own pixels; a scan with one is a benchmark plan. Each holds:
+Each scan's `.truth.json` is its plan's ground truth for the recognition benchmark (`benchmark/recognition.test.ts`, ADR 0015 and 0016), drawn by hand from the scan in its own pixels; a scan with one is a benchmark plan. Each holds:
 
 - the scale, from a dimension drawn on the plan (7048's 28' front, from outside face to outside face);
 - each wall's centreline with the doors and windows in it, as spans along it;
+- the room names lettered in the plan, as the editor names rooms ("Bedroom", "Closet"), each at the middle of its lettering (ADR 0016);
 - boxes to ignore: things a person wouldn't model as walls, such as fireplaces, closet fronts, porches and decks.
 
-Only the plan to be built is in the truth: 7049's future wing, 7181's basement plan and 7213's foundation and electrical plans are left out, so walls found in them count against precision. 7184's bay is in it, with the windows in its sides.
+Only the plan to be built is in the truth: 7049's future wing, 7181's basement plan and 7213's foundation and electrical plans are left out, so walls found in them count against precision. 7184's bay is in it, with the windows in its sides. Room names likewise: only those lettered in the plan to be built count, and only names read within its walls (and 300 mm beyond) count against precision, so a schedule's or a title block's don't.
 
 When recognition finds something real that the truth leaves out, fix the truth after checking the scan, not the scoring. Fixed so far: 7184's bay (the windows in its sides were left out, and its walls' centrelines were 5 px off their faces) and 7213's wall between the bedrooms (10 px off).

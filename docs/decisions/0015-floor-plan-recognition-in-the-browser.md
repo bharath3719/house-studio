@@ -1,7 +1,7 @@
 # 0015: Floor-plan recognition runs in the browser by image analysis, with a review before anything is made
 
 - **Status:** Proposed
-- **Date:** 2026-12-12; updated 2026-12-14 (M4 slice 2: walls drawn hollow, five benchmark plans), 2026-12-17 (M4 slice 3: walls at 45°, door swings fitted to a circle, windows in hollow walls) and 2026-12-18 (M4 slice 4: walls broken by annotation, closet linings, swings opened part way or broken, casements)
+- **Date:** 2026-12-12; updated 2026-12-14 (M4 slice 2: walls drawn hollow, five benchmark plans), 2026-12-17 (M4 slice 3: walls at 45°, door swings fitted to a circle, windows in hollow walls) and 2026-12-18 (M4 slice 4: walls broken by annotation, closet linings, swings opened part way or broken, casements; M4 slice 5: the scale and room names read from the lettering, in ADR 0016; found walls joined where their bands touch)
 
 ## Context
 
@@ -37,7 +37,7 @@ What's expensive to change:
   - Every wall and opening gets a confidence from 0 to 1. Below `UNSURE` (0.7) it's flagged for review.
 - **Limits.** Walls run along the drawing's two main directions or at 45° to them; walls at other angles and curved walls aren't found yet.
   - Recognition needs the picture's scale. Thickness (50 to 600 mm), opening width (300 to 5000 mm) and door leaf (up to 1200 mm) are given in millimetres and turned into pixels (`recognitionOptions`).
-  - So **Find walls** is offered once Set scale has been used: a picture still at its import scale says to set the scale first.
+  - So a picture still at its import scale has its scale read from its dimensions first, and Find walls asks for Set scale when none can be read (ADR 0016).
 - **It runs in a module Web Worker**, the app's first (`editor/recognition.worker.ts`).
   - A 3000-pixel scan takes 2.4 to 4.3 s (the passes at 45° add half again), which would freeze the editor on the main thread.
   - The worker gets the picture's luminance at the ink map's size and makes both ink maps itself.
@@ -50,6 +50,7 @@ What's expensive to change:
 - **Make walls is one undo step, through the same builder as a DXF's Make walls.**
   - Walls come in the wall tool's type, with a variant for each thickness. Thicknesses found within 15% of each other are settled to one value, rounded to 5 mm, so a plan gets two or three types, not twenty.
   - Walls are split where they cross, turned so their exterior faces out, and not made again where a wall is already drawn along them. Their openings go onto that wall instead.
+  - Since ADR 0016, an end that stops short of a wall or pokes past it, while their bands still overlap, is moved onto it, so rooms close.
   - Doors become the default door, double door or open passage; windows become the default window.
   - A scan that's slightly turned (under 5°) gives walls a little off square. The walls are squared to the plan's axes, and the picture is turned with them in the same step, so they stay on its lines.
 - **A benchmark is in CI** (`apps/web/benchmark/`, run by Vitest with the unit tests).
@@ -79,7 +80,7 @@ What's expensive to change:
   - The builder is shared, so DXF and recognized walls behave the same.
 - Harder:
   - Heuristics need tuning per drawing style, and each fix risks another plan; the five benchmark plans catch most of that. Hollow plans are read less well than solid ones (71 to 83% of walls against 96 to 100%), and their doors and windows much less well: about half are found, and under half of what's read as one is right.
-  - Phone photos (perspective, uneven light), walls at angles other than 45°, curved walls, and plans without a scale aren't handled.
+  - Phone photos (perspective, uneven light), walls at angles other than 45° and curved walls aren't handled. Plans without dimensions to read still need Set scale (ADR 0016).
 - Watch:
   - time on large scans and low-end laptops;
   - false openings from furniture arcs and dashed lines;

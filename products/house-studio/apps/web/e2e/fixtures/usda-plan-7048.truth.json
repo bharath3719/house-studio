@@ -105,6 +105,18 @@
     },
     { "id": "bedroom closet", "from": [509, 3116], "to": [599, 3116], "openings": [] }
   ],
+  "rooms": [
+    { "name": "Living room", "at": [416, 1992] },
+    { "name": "Kitchen", "at": [871, 1993] },
+    { "name": "Bath", "at": [1005, 2481] },
+    { "name": "Hall", "at": [601, 2628] },
+    { "name": "Bedroom", "at": [1037, 2802] },
+    { "name": "Closet", "at": [962, 2931] },
+    { "name": "Closet", "at": [553, 2816] },
+    { "name": "Linen", "at": [551, 2898] },
+    { "name": "Bedroom", "at": [854, 3065] },
+    { "name": "Closet", "at": [547, 3145] }
+  ],
   "ignore": [
     { "what": "fireplace", "box": [585, 2035, 760, 2195] },
     { "what": "chimney and heater closet", "box": [840, 2825, 965, 2970] },

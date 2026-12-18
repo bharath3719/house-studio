@@ -46,8 +46,14 @@ Last updated: 2026-12-18
   - In the hollow plans 32 of 53 doors and windows are found (26 before), and 40 to 57% of what's read as one is right.
   - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-4-the-hollow-plans-to-90--2026-12-18).
 
-- **Next action:** M4 slice 5: reading room names and the scale from the drawing's text. Then:
-  - quick fixes in the review (join, extend, split);
+  Slice 5, the scale and room names from the drawing, done (2026-12-18). Find walls reads a plan's lettering in the browser, with no OCR library. It matches characters against single-stroke capitals and digits, and reads whole lines as dimensions or as room names from a plan's vocabulary ([ADR 0016](decisions/0016-reading-room-names-and-scale-from-a-plans-lettering.md)).
+  - With no scale set, the scale is the one most dimension strings agree on, measured along their dimension lines, set as an undo step of its own. Set scale is only needed where too few agree.
+  - Room names are reviewed with the walls, and Make walls names the rooms they enclose ("Bedroom 1", "Bedroom 2"). Found walls that stop within a wall's thickness of another now join it, so more rooms close.
+  - Across the five plans, 43 of 50 room names are read with one wrong, and the scale is read on four within 2.2%; the fifth letters too few dimensions and asks for Set scale.
+  - Names only reach rooms that close, and on the hollow plans few do yet.
+  - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-5-the-scale-and-room-names-from-the-drawing--2026-12-18).
+
+- **Next action:** M4 slice 6: quick fixes in the review (join, extend, split), so the rooms of a found plan close and take their names. Then:
   - more of the hollow plans' doors and windows (windows drawn as one line, sliding doors);
   - IFC.
 

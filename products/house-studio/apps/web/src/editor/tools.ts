@@ -84,7 +84,7 @@ import {
 import { snapDimension, type DimensionSnap } from "./dimensionSnap";
 import { createUnitBlockGeometry } from "./sceneSync";
 import type { DimOverlay } from "./overlay";
-import { reviewItemAt, reviewShapes, type ReviewItem } from "./planRecognition";
+import { reviewItemAt, reviewShapes, sameReviewItem, type ReviewItem } from "./planRecognition";
 import type { SnapResult } from "./snapping";
 
 export type ToolId =
@@ -2229,7 +2229,7 @@ export class ReviewTool implements Tool {
 
   onHover(p: ToolPointer | null): void {
     const hover = p ? this.itemAt(p) : null;
-    if (hover?.wall === this.hover?.wall && hover?.opening === this.hover?.opening) return;
+    if (sameReviewItem(hover, this.hover)) return;
     this.hover = hover;
     this.editor.setCursor(hover ? "pointer" : "default");
     this.update();
@@ -2270,6 +2270,6 @@ export class ReviewTool implements Tool {
     if (!ground) return null;
     const at: Vec2 = [ground[0], ground[1]];
     const slack = REVIEW_PICK_PX * this.editor.mmPerPixelAt(at, this.editor.elevation);
-    return reviewItemAt(review.walls, at, Number.isFinite(slack) ? slack : 0);
+    return reviewItemAt(review, at, Number.isFinite(slack) ? slack : 0);
   }
 }

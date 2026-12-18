@@ -375,10 +375,11 @@ function PrivacyTab() {
       </label>
       <p className="privacy__note">
         Off unless you turn it on. With it on, House Studio is told which tools and file formats are used,
-        whether imports and exports work, how many walls Find walls finds and how many you leave out, how many
-        minutes the first steps take, your browser, language, screen size and renderer, and crash reports: the
-        error, where in the code it happened, and how many walls, rooms and so on the project has. A random id
-        for this browser is made when you turn it on and deleted when you turn it off.
+        whether imports and exports work, how many walls and room names Find walls finds, how many you leave
+        out and whether it read the scale, how many minutes the first steps take, your browser, language,
+        screen size and renderer, and crash reports: the error, where in the code it happened, and how many
+        walls, rooms and so on the project has. A random id for this browser is made when you turn it on and
+        deleted when you turn it off.
       </p>
       <p className="privacy__note" data-testid="privacy-endpoint">
         {TELEMETRY_ENDPOINT

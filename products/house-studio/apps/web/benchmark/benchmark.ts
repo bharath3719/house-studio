@@ -2,15 +2,16 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { closestPointOnSegment, distance, type Vec2 } from "@keystone/geometry";
-import { recognitionOptions } from "../src/editor/planRecognition";
+import { readLetteringAndScale, recognitionOptions } from "../src/editor/pictureReading";
 import { recognizePicture, type Recognition } from "../src/editor/recognition";
 import { INK_MAP_MAX, luminanceOf } from "../src/editor/trace";
 
 /**
- * The recognition benchmark (M4, ADR 0015): real scans read by `recognizePicture` as the editor reads them,
- * scored against the walls, doors and windows a person would model from each (`e2e/fixtures/*.truth.json`,
- * drawn by hand in the scan's pixels). Tolerances are in millimetres, so plans at any scale are held to
- * the same standard.
+ * The recognition benchmark (M4, ADR 0015, 0016): real scans read by `recognizePicture` as the editor reads
+ * them, scored against the walls, doors and windows a person would model from each, and their lettering
+ * read by `readLetteringAndScale`, scored against the room names lettered in the plan and the scale
+ * (`e2e/fixtures/*.truth.json`, drawn by hand in the scan's pixels). Tolerances are in millimetres, so
+ * plans at any scale are held to the same standard.
  */
 
 export interface TruthOpening {
@@ -31,6 +32,8 @@ export interface Truth {
   /** Two points a known length apart, as Set scale would be given them. */
   scale: { from: Vec2; to: Vec2; mm: number };
   walls: TruthWall[];
+  /** The room names lettered in the plan, as the editor names rooms, each at the middle of its lettering. */
+  rooms: { name: string; at: Vec2 }[];
   /** Places where nothing found counts for or against: what a reading may or may not call walls. */
   ignore: { what: string; box: [number, number, number, number] }[];
 }
@@ -65,10 +68,10 @@ export interface Found {
 /** Millimetres to a pixel of the scan, from the truth's scale. */
 export const mmPerScanPx = (truth: Truth) => truth.scale.mm / distance(truth.scale.from, truth.scale.to);
 
-/** The picture read as the editor reads it, and what recognition finds, in the scan's pixels. */
-export async function recognizeScan(
+/** The scan's luminance at the ink map's size, as the editor reads it, and scan pixels to a map pixel. */
+async function loadScan(
   truth: Truth,
-): Promise<{ found: Found[]; recognition: Recognition; ms: number }> {
+): Promise<{ luminance: Uint8Array; width: number; height: number; inkScale: number }> {
   const image = await loadImage(readFileSync(new URL(truth.picture, FIXTURES)));
   const k = Math.min(1, INK_MAP_MAX / Math.max(image.width, image.height));
   const width = Math.max(1, Math.round(image.width * k));
@@ -77,7 +80,14 @@ export async function recognizeScan(
   const context = canvas.getContext("2d");
   context.drawImage(image, 0, 0, width, height);
   const luminance = luminanceOf(context.getImageData(0, 0, width, height).data);
-  const inkScale = image.width / width;
+  return { luminance, width, height, inkScale: image.width / width };
+}
+
+/** The picture read as the editor reads it, and what recognition finds, in the scan's pixels. */
+export async function recognizeScan(
+  truth: Truth,
+): Promise<{ found: Found[]; recognition: Recognition; ms: number }> {
+  const { luminance, width, height, inkScale } = await loadScan(truth);
   const mmPerInk = mmPerScanPx(truth) * inkScale;
   const started = performance.now();
   const recognition = recognizePicture(luminance, width, height, recognitionOptions(mmPerInk));
@@ -283,4 +293,81 @@ export async function drawOverlay(truth: Truth, found: readonly Found[], base: s
   }
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, await canvas.encode("png"));
+}
+
+// ── Lettering (ADR 0016) ─────────────────────────────────────
+
+/** A room name read in a scan, in its pixels. */
+export interface ReadName {
+  readonly name: string;
+  readonly at: Vec2;
+}
+
+/** The scan's lettering and scale as Find walls reads them when the scale isn't set, in the scan's pixels. */
+export async function readScan(
+  truth: Truth,
+): Promise<{ rooms: ReadName[]; mmPerPx: number | null; dimensions: number; ms: number }> {
+  const { luminance, width, height, inkScale } = await loadScan(truth);
+  const started = performance.now();
+  const { lettering, scale } = readLetteringAndScale(luminance, width, height);
+  const ms = performance.now() - started;
+  return {
+    rooms: lettering.rooms.map((r) => ({ name: r.name, at: [r.at[0] * inkScale, r.at[1] * inkScale] })),
+    mmPerPx: scale ? scale.mmPerPx / inkScale : null,
+    dimensions: scale?.dimensions.length ?? 0,
+    ms,
+  };
+}
+
+/** How far a room name read may be from where it's lettered, mm. */
+const ROOM_NAME_MM = 1000;
+/** How far beyond the plan's walls names count, mm: as far as Find walls looks for them. */
+const ROOM_MARGIN_MM = 300;
+
+export interface LetteringScore {
+  /** The share of the plan's room names read, each as the name it gives, where it's lettered. */
+  roomRecall: number;
+  /** The share of names read within the plan's walls that are its room names. */
+  roomPrecision: number;
+  /** The names missed, and those read wrongly. */
+  missed: string[];
+  wrong: string[];
+  /** How far the scale read is from the truth's, as a share; null when none was read. */
+  scaleError: number | null;
+}
+
+export function scoreLettering(
+  truth: Truth,
+  rooms: readonly ReadName[],
+  mmPerPx: number | null,
+): LetteringScore {
+  const mm = mmPerScanPx(truth);
+  const margin = ROOM_MARGIN_MM / mm;
+  const xs = truth.walls.flatMap((w) => [w.from[0], w.to[0]]);
+  const ys = truth.walls.flatMap((w) => [w.from[1], w.to[1]]);
+  const inPlan = rooms.filter(
+    (r) =>
+      r.at[0] >= Math.min(...xs) - margin &&
+      r.at[0] <= Math.max(...xs) + margin &&
+      r.at[1] >= Math.min(...ys) - margin &&
+      r.at[1] <= Math.max(...ys) + margin,
+  );
+  const used = new Set<number>();
+  const missed: string[] = [];
+  for (const t of truth.rooms) {
+    let best = -1;
+    inPlan.forEach((r, i) => {
+      if (used.has(i) || r.name !== t.name || distance(r.at, t.at) * mm > ROOM_NAME_MM) return;
+      if (best < 0 || distance(r.at, t.at) < distance(inPlan[best]!.at, t.at)) best = i;
+    });
+    if (best >= 0) used.add(best);
+    else missed.push(t.name);
+  }
+  return {
+    roomRecall: truth.rooms.length ? used.size / truth.rooms.length : 1,
+    roomPrecision: inPlan.length ? used.size / inPlan.length : 1,
+    missed,
+    wrong: inPlan.filter((_, i) => !used.has(i)).map((r) => r.name),
+    scaleError: mmPerPx === null ? null : mmPerPx / mm - 1,
+  };
 }

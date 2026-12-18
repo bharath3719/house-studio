@@ -13,11 +13,16 @@ export interface DimOverlay {
   invalid?: boolean;
 }
 
-/** A wall or opening found in a picture, under review (ADR 0015), in plan coordinates (mm). */
+/** A wall, opening or room name found in a picture, under review (ADR 0015, 0016), in plan coordinates (mm). */
 export interface FoundShape {
-  /** A wall's band, an opening's gap across its wall (both closed), or a swing or glazing line (open). */
-  readonly kind: "wall" | "opening" | "line";
+  /**
+   * A wall's band, an opening's gap across its wall (both closed), a swing or glazing line (open), or the box
+   * of a room's name read in the picture, with the name as `text`.
+   */
+  readonly kind: "wall" | "opening" | "line" | "name";
   readonly points: readonly Vec2[];
+  /** For a name: what it reads. */
+  readonly text?: string;
   /** Found with a confidence under `UNSURE`: worth a look. */
   readonly unsure: boolean;
   /** Left out: it won't be made. */
