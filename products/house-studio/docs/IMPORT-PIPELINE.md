@@ -1,6 +1,6 @@
 # Import pipeline: `house-studio`
 
-Status: Draft · Last updated: 2026-12-17
+Status: Draft · Last updated: 2026-12-18
 
 ## 1. Goal
 
@@ -69,7 +69,7 @@ Turns an image or scanned PDF into walls, doors, windows and rooms.
 
 - Wall IoU and centerline accuracy; door/window precision and recall; room count and area error (%); time from upload to corrected model.
 - Target: ≥ 90% of walls correct before review on typical residential plans.
-- Now: five USDA plan sheets (1950 to 1976), two with walls drawn solid and three hollow, each with hand-drawn ground truth (`apps/web/e2e/fixtures/*.truth.json`), scored by `apps/web/benchmark/recognition.test.ts`: walls found and wall precision (by length within 65 mm), door and window recall and precision. It fails under floors set just below each plan's scores. 85% of walls are found across them: 96 to 100% on the solid plans, 71 to 83% on the hollow ones, where about half the doors and windows are found and under half of what's read as one is right.
+- Now: five USDA plan sheets (1950 to 1976), two with walls drawn solid and three hollow, each with hand-drawn ground truth (`apps/web/e2e/fixtures/*.truth.json`), scored by `apps/web/benchmark/recognition.test.ts`: walls found and wall precision (by length within 65 mm), door and window recall and precision. It fails under floors set just below each plan's scores. 97% of walls are found across them: 96 to 100% on the solid plans, 93 to 100% on the hollow ones, where about 60% of the doors and windows are found and 40 to 57% of what's read as one is right.
 
 ## 5. Manual-assisted import (M3, ships before ML)
 

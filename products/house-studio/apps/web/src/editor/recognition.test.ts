@@ -197,6 +197,58 @@ describe("recognizePlan", () => {
     expect(front.openings[0]!.width).toBeCloseTo(90, -1);
   });
 
+  it("reads a door drawn opened 45°, its swing too short to fix its radius", () => {
+    const opened = PLAN.map((shape) =>
+      shape.kind === "arc" && shape.centre[0] === 450
+        ? arc([450, 435], 90, -45, 0)
+        : shape.kind === "line" && shape.a[0] === 450 && shape.b[1] === 345
+          ? line([450, 435], [450 + 90 * Math.SQRT1_2, 435 - 90 * Math.SQRT1_2])
+          : shape,
+    );
+    const front = wallThrough(recognizePlan(draw(opened), OPTIONS).walls, [345, 442.5])!;
+    expect(front.openings).toHaveLength(1);
+    expect(front.openings[0]).toMatchObject({ category: "door", double: false });
+    expect(front.openings[0]!.width).toBeCloseTo(90, -1);
+  });
+
+  it("reads a door whose swing is broken where a label crosses it", () => {
+    const broken = PLAN.flatMap((shape) =>
+      shape.kind === "arc" && shape.centre[0] === 450
+        ? [arc([450, 435], 90, -90, -55), arc([450, 435], 90, -35, 0)]
+        : [shape],
+    );
+    const front = wallThrough(recognizePlan(draw(broken), OPTIONS).walls, [345, 442.5])!;
+    expect(front.openings).toHaveLength(1);
+    expect(front.openings[0]).toMatchObject({ category: "door", double: false });
+  });
+
+  it("doesn't read hatching beside a gap as a door's swing", () => {
+    // Masonry hatched where the front door's swing would be, with no swing or leaf.
+    const hatched = PLAN.filter(
+      (shape) =>
+        !(shape.kind === "arc" && shape.centre[0] === 450) && !(shape.kind === "line" && shape.a[0] === 450),
+    ).concat(Array.from({ length: 24 }, (_, i) => line([400 + i * 6, 430], [460 + i * 6, 370])));
+    const front = wallThrough(recognizePlan(draw(hatched), OPTIONS).walls, [345, 442.5]);
+    expect(front?.openings.some((o) => o.category === "door") ?? false).toBe(false);
+  });
+
+  it("reads casement sashes swung open between mullions as one window", () => {
+    // The back window as two sashes either side of a mullion thinner than the wall, each drawn swung open
+    // with its swing, like doors.
+    const casement = PLAN.filter(
+      (shape) => !(shape.kind === "line" && (shape.a[1] === 54 || shape.a[1] === 61)),
+    ).concat([
+      rect(457, 50, 463, 65),
+      arc([400, 65], 57, 0, 90),
+      line([400, 65], [400, 122]),
+      arc([520, 65], 57, 90, 180),
+      line([520, 65], [520, 122]),
+    ]);
+    const back = wallThrough(recognizePlan(draw(casement), OPTIONS).walls, [200, 57.5])!;
+    const read = back.openings.map((o) => [o.category, Math.round(o.width / 10)]);
+    expect(read).toEqual([["window", 12]]);
+  });
+
   it("leaves out a dark margin along the picture's edges", () => {
     const found = recognizePlan(draw([...PLAN, rect(0, 475, 800, 500), rect(775, 0, 800, 500)]), OPTIONS);
     expect(found.walls).toHaveLength(5);
@@ -347,6 +399,47 @@ describe("hollowWalls", () => {
       [150, 72], // between the wall and the dashed cupboards
     ] as Vec2[])
       expect(at(p[0], p[1]), `${p}`).toBe(false);
+  });
+});
+
+describe("hollowWalls, with annotation", () => {
+  const map = draw([
+    // A wall with a face drawn heavier than the fine veneer line between the faces.
+    rect(50, 100, 600, 103),
+    rect(50, 107, 600, 108),
+    rect(50, 112, 600, 115),
+    // A closet lined against a wall's face, from x 300 to 450, heavy enough to read as thick ink.
+    rect(50, 200, 600, 202),
+    rect(50, 213, 600, 215),
+    rect(300, 215, 450, 220),
+    // A dimension crossing a wall: two short lines between its faces, narrower than any opening.
+    rect(50, 300, 600, 302),
+    rect(50, 313, 600, 315),
+    rect(290, 306, 310, 307),
+    rect(290, 309, 310, 310),
+    // A dimension's heavy dot drawn over a wall's face.
+    rect(50, 450, 600, 452),
+    rect(50, 463, 600, 465),
+    rect(300, 446, 318, 456),
+  ]);
+  const lining = new Uint8Array(map.width * map.height);
+  const filled = hollowWalls(map, thickInk(map, OPTIONS.minThickness), 0, OPTIONS, lining);
+  const at = (x: number, y: number) => filled[Math.floor(y) * map.width + Math.floor(x)] === 1;
+
+  it("fills walls with a heavier face, a lining, a dimension across them or a dot on a face", () => {
+    for (const p of [
+      [300, 105], // between the heavier face and the veneer line
+      [300, 110],
+      [375, 207], // beside the lining
+      [300, 304], // where the dimension crosses
+      [309, 459], // under the dot
+    ] as Vec2[])
+      expect(at(p[0], p[1]), `${p}`).toBe(true);
+  });
+
+  it("marks the lining, not the wall, as what's drawn against the face", () => {
+    expect(lining[218 * map.width + 375]).toBe(1);
+    expect(at(375, 218)).toBe(false);
   });
 });
 

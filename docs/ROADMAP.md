@@ -1,6 +1,6 @@
 # Portfolio roadmap
 
-Last updated: 2026-12-17
+Last updated: 2026-12-18
 
 ## Now
 
@@ -41,9 +41,14 @@ Last updated: 2026-12-17
   - In the hollow plans about half the doors and windows are found, and 35 to 44% of what's read as one is right (6 to 21% before).
   - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-3-the-hollow-plans-read-better--2026-12-17).
 
-- **Next action:** M4 slice 4: the hollow plans to the ≥ 90% target (walls broken where annotation crosses them, closets, counters and fixtures read as walls) and more of their doors and windows. Then:
-  - reading room names and the scale from the drawing's text;
+  Slice 4, the hollow plans to 90%, done (2026-12-18). Hollow walls are carried across the annotation that breaks them (dimension dots, leaders, a dimension's lines between the faces) and along closet linings drawn against them. Doors drawn opened 45° or with a swing broken by a label are read, hatching isn't, and casement sashes swung open are one window.
+  - Across the five plans, 97% of walls are found (85% before), which meets M4's ≥ 90% target on the benchmark: 96 to 100% on the solid plans, 93 to 100% on the hollow ones.
+  - In the hollow plans 32 of 53 doors and windows are found (26 before), and 40 to 57% of what's read as one is right.
+  - See the [Milestones](../products/house-studio/docs/MILESTONES.md#slice-4-the-hollow-plans-to-90--2026-12-18).
+
+- **Next action:** M4 slice 5: reading room names and the scale from the drawing's text. Then:
   - quick fixes in the review (join, extend, split);
+  - more of the hollow plans' doors and windows (windows drawn as one line, sliding doors);
   - IFC.
 
   The private beta waits until it's called for. Hosting is chosen (Cloudflare Pages, static), but nothing is deployed. Friction left from the three demo runs is listed in the milestones.

@@ -1,6 +1,6 @@
 # Milestones: `house-studio`
 
-Status: Draft · Last updated: 2026-12-17 (M4 slice 3: the hollow plans read better)
+Status: Draft · Last updated: 2026-12-18 (M4 slice 4: the hollow plans to 90%)
 
 Each milestone ends in a **demo**: something a real user can do end to end. **MVP = M0 to M3**, then private beta.
 
@@ -966,6 +966,54 @@ The passes at 45° make recognition take half as long again: 2.3 to 4.2 s a plan
 - Some counters and fixtures drawn with two lines still read as walls (wall precision 65 to 77% on the hollow plans).
 - Walls at other angles and curved walls aren't found. A wall at 45° reads a pixel thinner each side; settling thicknesses puts it with its neighbours.
 - 7049's opening precision slipped from 87% to 85%.
+- Everything slice 1 left: no scale or room names from the drawing's text, no quick fixes in the review, no correction of phone photos, no vector reading of PDF pages.
+
+### Slice 4: The hollow plans to 90% ✔ (2026-12-18)
+
+Slice 3 left the three hollow plans at 71 to 83% of walls. Their overlays showed walls broken where annotation crosses them, closets and counters drawn against them, and doors drawn in ways the swing reader didn't know. This slice reads those, with the two solid plans held where they were.
+
+- **Walls broken by annotation.** A run of hollow faces now bridges up to twice the wall's thickness, and always less than three quarters of the narrowest opening: a dimension's heavy dot, a leader, a wall meeting it.
+  - Faces are matched against the last few columns they were seen in, since a line crossing a wall shifts a face by a pixel or two. Where a wall's faces are read twice a pixel apart, the longer run takes them.
+  - A face drawn heavier than a fine veneer line beside it stopped the search for the wall's other face. It doesn't now.
+  - A dimension crossing a wall draws short lines between its faces. A "window" narrower than any opening is filled in.
+  - Dashed and faint lines still aren't faces: at most a quarter of a run may be gaps shorter than the wall's thickness, and at least 60% must be drawn. Longer gaps are walls meeting the faces or marks drawn over them.
+  - A run that ends on a window, with a casement's heavy sash past it, is trimmed back to its last clean faces.
+- **Closets, counters and fixtures.**
+  - A closet's lining or a cupboard's back drawn heavy against a face, outside the wall, carries the run of faces on while the other face runs clean. It's marked apart, so it isn't read as a wall of its own.
+  - A run of faces must be drawn clean along a wall's thickness and 15% of its length, so a window's frame with a heavy sill isn't a wall.
+  - A run inside a wider one that shares one of its faces makes the wider one no wall when that's half as wide again (a closet's shelf line read as the wall's face). Unless a third run fills the rest: a veneer.
+- **More doors and windows.**
+  - A door drawn opened 45°: its swing, from the closed door to its leaf, is too short to fix a circle's radius by its bend. So its ink must keep one distance from a point within a few pixels of the hinge. It scores a little below a door drawn wide open.
+  - A swing broken once by a label or a dimension: two runs from the closed door to the open one, drawn along 60% of it, with the leaf drawn open.
+  - Hatching (a chimney's masonry) isn't a swing: a swing's rays cross one line, a line's width deep, at half its angles or more.
+  - Casement windows: two or more single swings side by side, between mullions thinner than the wall, are one window with its sashes drawn swung open.
+  - A wall running on from a free end reads a door hung short of the wall it meets, where a line crosses the wall at the door's far jamb. The stub past it is wall: too short to read (a jamb drawn in outline), or with just its two faces drawn along it. A wall that turns a corner to run on takes only swings drawn whole.
+
+| Plan | Walls drawn    | Walls found | Wall precision | Doors and windows found | Their precision |
+| ---- | -------------- | ----------- | -------------- | ----------------------- | --------------- |
+| 7048 | solid          | 96%         | 96%            | 21 of 21                | 95%             |
+| 7049 | solid          | 100%        | 95%            | 11 of 11                | 85%             |
+| 7181 | hollow         | 93%         | 83%            | 11 of 17                | 48%             |
+| 7184 | hollow, veneer | 96%         | 86%            | 13 of 24                | 57%             |
+| 7213 | hollow         | 100%        | 65%            | 8 of 12                 | 40%             |
+
+Across the five plans, 97% of walls are found (85% before), so the ≥ 90% target is met on the benchmark, and each hollow plan is at 93% or more. In the hollow plans 32 of 53 doors and windows are found (26 before), and 40 to 57% of what's read as one is right (35 to 44% before). The floors rose with the scores; the build fails under 95% across the plans.
+
+Recognition takes about as long as before, 2.4 to 4.3 s a plan in the benchmark. A swing's three readings share one sampling of its ink, and faces are looked up in a column by binary search.
+
+**Verified:** 706 unit tests, among them 6 new ones, and the Playwright suite (45 tests).
+
+- A door drawn opened 45°, and one whose swing a label breaks, read as doors; hatching where a swing would be, read as none.
+- Two casement sashes swung open either side of a mullion, read as one window.
+- Hollow walls filled in: one with a face heavier than the veneer line beside it, one with a closet's lining against a face (marked as lining), one with a dimension's lines between its faces, and one under a dimension's heavy dot.
+
+**Not yet:**
+
+- Three walls aren't found: 7181's 0.8 m wall between the dining and living rooms (79% of it), 7184's 0.4 m closet side (shorter than three thicknesses, which a wall must be), and 7048's kitchen closet front.
+- About 60% of the doors and windows in hollow walls are found, and under 60% of what's read as one is right: windows drawn as one line, a row of windows read as one, sliding doors, and swings near annotation.
+- Counters and fixtures drawn with two lines still read as walls in 7213 (65% wall precision).
+- 7049's wall precision slipped from 96% to 95%.
+- Walls at other angles and curved walls aren't found.
 - Everything slice 1 left: no scale or room names from the drawing's text, no quick fixes in the review, no correction of phone photos, no vector reading of PDF pages.
 
 ## M5: Presentation and documentation

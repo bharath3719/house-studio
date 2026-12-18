@@ -501,33 +501,80 @@ function steadyPieces(chain: readonly Slice[], minThickness: number, maxThicknes
 interface Faces {
   readonly j0: number;
   readonly j1: number;
+  /** The faces' inner edges: the last cell of the near face's line, and the first of the far face's. */
+  readonly e0: number;
+  readonly e1: number;
+  /** Heavier ink drawn against a face outside the wall (a closet's lining): from and to across. */
+  readonly lined?: readonly (readonly [number, number])[];
   /** The lines drawn between the faces, where they're a window's: from and to across. */
   readonly window?: readonly (readonly [number, number])[];
   /** Carried across a column the faces were hidden in. */
   readonly bridged?: boolean;
 }
 
+/** Heavier ink drawn against a hollow wall's face is a lining up to this share of the wall's thickness. */
+const LINING = 0.6;
+/** A run of faces is drawn clean along at least this share of it. */
+const CLEAN = 0.15;
+/** A run of faces bridges up to this many times its thickness. */
+const BRIDGE = 2;
+/** A run of faces is drawn along at least this share of it. */
+const DRAWN = 0.6;
+
+/** How many columns of a run of faces are in gaps the length of a dashed line's or a faint line's: under `t`. */
+function dashes(spans: readonly Faces[], t: number): number {
+  let total = 0;
+  let run = 0;
+  for (const s of [...spans, null]) {
+    if (s?.bridged) {
+      run++;
+      continue;
+    }
+    if (run < t) total += run;
+    run = 0;
+  }
+  return total;
+}
+
 /** A run of hollow-wall faces along a frame, column by column. */
 interface FacesChain {
-  readonly i0: number;
+  i0: number;
   i1: number;
   readonly spans: Faces[];
+}
+
+/** The first of some runs in order across (from, to) that ends at or after `j`: their count if none does. */
+function endingFrom(runs: readonly (readonly [number, number])[], j: number): number {
+  let lo = 0;
+  let hi = runs.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (runs[m]![1] < j) lo = m + 1;
+    else hi = m;
+  }
+  return lo;
 }
 
 /**
  * Chains cut where they're carried across what isn't a window: a stretch wider than an opening, or without a
  * line drawn all along it (a window's glass), such as the text between a table's rules. Windows left at
- * either end are trimmed: faces run on past a wall as a sill or a frame.
+ * either end are trimmed, with any lining or bridging past them: faces run on past a wall as a sill or a
+ * frame, its sash drawn heavy.
  */
 function windowsCarried(chains: readonly FacesChain[], maxOpening: number): FacesChain[] {
   const out: FacesChain[] = [];
+  const loose = (s: Faces) => s.window || s.lined || s.bridged;
   for (const c of chains) {
     let from = 0;
     const cut = (to: number) => {
       let a = from;
       let b = to;
-      while (a < b && c.spans[a]!.window) a++;
-      while (b > a && c.spans[b - 1]!.window) b--;
+      let k = a;
+      while (k < b && loose(c.spans[k]!)) k++;
+      if (c.spans.slice(a, k).some((s) => s.window)) a = k;
+      k = b;
+      while (k > a && loose(c.spans[k - 1]!)) k--;
+      if (c.spans.slice(k, b).some((s) => s.window)) b = k;
       if (b > a) out.push({ i0: c.i0 + a, i1: c.i0 + b - 1, spans: c.spans.slice(a, b) });
     };
     for (let k = 0; k < c.spans.length;) {
@@ -587,6 +634,30 @@ function oneFaceEach(chains: readonly FacesChain[]): FacesChain[] {
       else if (ta >= 1.5 * tb) dropped.add(ai);
     }),
   );
+  // A run inside another, sharing one of its faces: the outer one is the wall with a line beside it (a
+  // closet's shelf, a counter's edge) read as its face, half as wide again. Unless a third run fills the
+  // rest of it: a veneer or cavity line.
+  chains.forEach((a, ai) =>
+    chains.forEach((b, bi) => {
+      const p = across[ai]!;
+      const q = across[bi]!;
+      const ta = p.j1 - p.j0 + 1;
+      const tb = q.j1 - q.j0 + 1;
+      if (ai === bi || ta < 1.5 * tb || q.j0 < p.j0 - 1 || q.j1 > p.j1 + 1) return;
+      if (overlap(a, b) < 0.5 * Math.min(a.i1 - a.i0 + 1, b.i1 - b.i0 + 1)) return;
+      const near = Math.abs(q.j0 - p.j0) <= 1;
+      if (!near && Math.abs(q.j1 - p.j1) > 1) return;
+      // The rest runs from the inner run's face line, a few pixels wide, to the outer run's other face.
+      const line = Math.max(2, Math.ceil(0.3 * tb));
+      const rest = chains.some((c, ci) => {
+        const { j0, j1 } = across[ci]!;
+        const from = near ? j0 >= q.j1 - line - 1 && j0 <= q.j1 + 1 : Math.abs(j0 - p.j0) <= 1;
+        const to = near ? Math.abs(j1 - p.j1) <= 1 : j1 >= q.j0 - 1 && j1 <= q.j0 + line + 1;
+        return ci !== ai && ci !== bi && from && to && overlap(c, a) > 0;
+      });
+      if (!rest) dropped.add(ai);
+    }),
+  );
   return chains.filter((_, k) => !dropped.has(k));
 }
 
@@ -603,6 +674,11 @@ function oneFaceEach(chains: readonly FacesChain[]): FacesChain[] {
  * window is left empty, for the openings to read. Faces run straight along the frame: a wall at another
  * angle crosses its columns aslant, and is read on a frame of its own.
  *
+ * A face may have heavier ink drawn against it, outside the wall: a closet's lining or a cupboard's back, so
+ * heavy it reads as thick ink. A run of faces carries on along it while the other face is drawn clean, both
+ * inner edges stay put and there's paper between; that heavier ink is marked in `lining`, if given, so it
+ * isn't read as a wall of its own.
+ *
  * Where a pair of lines runs between thick ink across its ends, it's a window drawn in a solid wall, not a
  * hollow wall, and stays empty. `thick` is the map's thick ink ({@link thickInk}). Walls are read along
  * `angle` and across it.
@@ -612,6 +688,7 @@ export function hollowWalls(
   thick: Uint8Array,
   angle: number,
   options: RecognitionOptions,
+  lining?: Uint8Array,
 ): Uint8Array {
   const { width, height } = map;
   const out = new Uint8Array(width * height);
@@ -620,7 +697,10 @@ export function hollowWalls(
   /** The most columns a run of faces bridges: about its thickness, and less than an opening. */
   const bridge = (c: FacesChain) => {
     const last = c.spans[c.spans.length - 1]!;
-    return Math.max(2, Math.min(last.j1 - last.j0 + 1, Math.floor(options.minOpening * 0.75)));
+    return Math.max(
+      2,
+      Math.min(Math.round(BRIDGE * (last.j1 - last.j0 + 1)), Math.floor(options.minOpening * 0.75)),
+    );
   };
   for (const a of [angle, angle + Math.PI / 2]) {
     const f = frameAlong(a, width, height);
@@ -630,23 +710,75 @@ export function hollowWalls(
     const chains: FacesChain[] = [];
     let open: FacesChain[] = [];
     const runs: [number, number][] = [];
-    for (let i = 0; i < cols; i++) {
-      runs.length = 0;
-      for (let j = 0; j < rows;) {
+    /** The runs of ink across column `i` that reach rows `lo` to `hi`, into `out`. */
+    const runsOf = (i: number, out: [number, number][], lo = 0, hi = rows - 1) => {
+      out.length = 0;
+      let j = Math.max(0, lo);
+      while (j > 0 && grid[(j - 1) * cols + i]) j--;
+      while (j < rows && j <= hi) {
         if (!grid[j * cols + i]) {
           j++;
           continue;
         }
         let e = j;
         while (e < rows && grid[e * cols + i]) e++;
-        runs.push([j, e - 1]);
+        out.push([j, e - 1]);
         j = e;
       }
+      return out;
+    };
+    /**
+     * The faces of `last` carried on across a column where one of them has heavier ink drawn against it,
+     * outside the wall: the other face clean where it was, both inner edges where they were, paper between,
+     * and the heavier ink well short of the wall's thickness (a wall drawn solid beside a door's leaf isn't
+     * a lining).
+     */
+    const lined = (i: number, column: readonly (readonly [number, number])[], last: Faces): Faces | null => {
+      const t = last.j1 - last.j0 + 1;
+      const thin = Math.max(2, 0.3 * t);
+      let k = endingFrom(column, last.e0 - 1);
+      if (column[k] && column[k]![0] > last.e0 + 1) k = -1;
+      const near = column[k];
+      const far = column[k + 1];
+      if (!near || !far || Math.abs(near[1] - last.e0) > 1 || Math.abs(far[0] - last.e1) > 1) return null;
+      const cleanNear = Math.abs(near[0] - last.j0) <= 1 && near[1] - near[0] + 1 <= thin;
+      const cleanFar = Math.abs(far[1] - last.j1) <= 1 && far[1] - far[0] + 1 <= thin;
+      const heavy: [number, number][] = [];
+      if (!cleanNear) heavy.push([near[0], last.j0 - 1]);
+      if (!cleanFar) heavy.push([last.j1 + 1, far[1]]);
+      if (
+        heavy.length !== 1 ||
+        heavy[0]![1] < heavy[0]![0] + 1 ||
+        heavy[0]![1] - heavy[0]![0] + 1 > LINING * t
+      )
+        return null;
+      // Drawn heavy: thick ink, not a thin line beside the face (a window's glass, another wall's face).
+      const [h0, h1] = heavy[0]!;
+      let n = 0;
+      for (let j = h0; j <= h1; j++) if (solid[j * cols + i]) n++;
+      if (n < 0.5 * (h1 - h0 + 1)) return null;
+      return { j0: last.j0, j1: last.j1, e0: last.e0, e1: last.e1, lined: heavy };
+    };
+    /** Faces at about the same place as `s` in one of the last few columns a run of faces was seen in. */
+    const seenNear = (c: FacesChain, s: Faces): boolean => {
+      let seen = 0;
+      for (let k = c.spans.length - 1; k >= 0 && seen < 3; k--) {
+        const q = c.spans[k]!;
+        if (q.bridged) continue;
+        if (Math.abs(q.j0 - s.j0) <= 1 && Math.abs(q.j1 - s.j1) <= 1) return true;
+        seen++;
+      }
+      return false;
+    };
+    for (let i = 0; i < cols; i++) {
+      runsOf(i, runs);
       // Faces: two thin lines of one weight (a dimension line drawn fine beside a wall isn't its other
       // face), with only thin lines well apart between them.
       const here: Faces[] = [];
       for (let p = 0; p < runs.length; p++) {
         const [a0, a1] = runs[p]!;
+        // Too heavy to be a face of the widest wall.
+        if (a1 - a0 + 1 > Math.max(2, 0.3 * maxT)) continue;
         for (let q = p + 1; q < runs.length; q++) {
           const [b0, b1] = runs[q]!;
           const t = b1 - a0 + 1;
@@ -656,7 +788,7 @@ export function hollowWalls(
           const gap = Math.max(2, 0.2 * t);
           const wa = a1 - a0 + 1;
           const wb = b1 - b0 + 1;
-          if (wa > thin) break;
+          if (wa > thin) continue;
           if (Math.min(wa, wb) < 2 || Math.abs(wa - wb) > Math.max(1, 0.5 * Math.max(wa, wb))) continue;
           let ok = true;
           // A veneer or cavity line is drawn no heavier than the faces; a window's glass is.
@@ -665,27 +797,25 @@ export function hollowWalls(
             const [c0, c1] = runs[k]!;
             if (c1 - c0 + 1 > (k < q ? line : thin) || c0 - runs[k - 1]![1] - 1 < gap) ok = false;
           }
-          if (ok) here.push({ j0: a0, j1: b1 });
+          if (ok) here.push({ j0: a0, j1: b1, e0: a1, e1: b0 });
         }
       }
-      // Chained to the faces seen last at about the same place, across the columns a line crossing the
-      // wall, or a wall meeting it, hides them in. Faces run straight along the frame: faces drifting a
-      // pixel a column are a wall at another angle crossing it aslant (or turning into one), where a
-      // scan's lines bow far less.
+      // Chained to the faces seen last at about the same place (in one of the last few columns they were
+      // seen in: a line crossing the wall can shift a face by a pixel or two), across the columns a line
+      // crossing the wall, or a wall meeting it, hides them in. Faces run straight along the frame: faces
+      // drifting a pixel a column are a wall at another angle crossing it aslant (or turning into one),
+      // where a scan's lines bow far less.
       const next: FacesChain[] = [];
       const taken = new Set<FacesChain>();
       for (const s of here) {
         let chain: FacesChain | null = null;
         for (const c of open) {
           if (taken.has(c)) continue;
-          const last = c.spans[c.spans.length - 1]!;
           const first = c.spans[0]!;
           const drift = Math.abs(s.j0 + s.j1 - first.j0 - first.j1) / 2;
           const straight = drift <= Math.max(2, 0.5 * (first.j1 - first.j0 + 1)) + 0.03 * (i - c.i0);
-          if (straight && Math.abs(last.j0 - s.j0) <= 1 && Math.abs(last.j1 - s.j1) <= 1) {
-            chain = c;
-            break;
-          }
+          // The longest, where faces a pixel apart were read twice.
+          if (straight && seenNear(c, s) && (!chain || c.spans.length > chain.spans.length)) chain = c;
         }
         if (!chain) {
           chain = { i0: i, i1: i, spans: [] };
@@ -706,20 +836,59 @@ export function hollowWalls(
         // into one: a window.
         const last = c.spans[c.spans.length - 1]!;
         const thin = Math.max(2, 0.3 * (last.j1 - last.j0 + 1));
-        const near = runs.findIndex(([r0, r1]) => Math.abs(r0 - last.j0) <= 1 && r1 - r0 + 1 <= thin);
-        const far = runs.findIndex(([r0, r1]) => Math.abs(r1 - last.j1) <= 1 && r1 - r0 + 1 <= thin);
-        const whole = runs.find(([r0, r1]) => Math.abs(r0 - last.j0) <= 1 && Math.abs(r1 - last.j1) <= 1);
-        if ((near >= 0 && far > near + 1) || whole) {
+        // Runs are in order across, so only the first two ending past a face's line can be it.
+        const firstOf = (j: number, test: (r: readonly [number, number]) => boolean) => {
+          const k = endingFrom(runs, j - 1);
+          return [k, k + 1].find((m) => m < runs.length && test(runs[m]!)) ?? -1;
+        };
+        const near = firstOf(last.j0, ([r0, r1]) => Math.abs(r0 - last.j0) <= 1 && r1 - r0 + 1 <= thin);
+        const far = firstOf(last.j1, ([r0, r1]) => Math.abs(r1 - last.j1) <= 1 && r1 - r0 + 1 <= thin);
+        const w = firstOf(last.j0, ([r0, r1]) => Math.abs(r0 - last.j0) <= 1 && Math.abs(r1 - last.j1) <= 1);
+        const whole = w >= 0 ? runs[w] : undefined;
+        // Or one face with heavier ink drawn against it.
+        const faces =
+          (near >= 0 && far > near + 1) || whole
+            ? {
+                j0: last.j0,
+                j1: last.j1,
+                e0: last.e0,
+                e1: last.e1,
+                window: whole ? [whole] : runs.slice(near + 1, far),
+              }
+            : lined(i, runs, last);
+        if (faces) {
           while (c.i1 < i - 1) {
             c.spans.push({ ...last, bridged: true });
             c.i1++;
           }
-          c.spans.push({ j0: last.j0, j1: last.j1, window: whole ? [whole] : runs.slice(near + 1, far) });
+          c.spans.push(faces);
           c.i1 = i;
           next.push(c);
         } else if (c.i1 >= i - bridge(c)) next.push(c);
       }
       open = next;
+    }
+    // Heavier ink drawn against a face where a run of faces starts: carried back along it. Only for runs
+    // drawn clean long enough to be kept.
+    for (const c of chains) {
+      const first = c.spans[0]!;
+      if (c.spans.filter((s) => !s.window && !s.lined && !s.bridged).length < first.j1 - first.j0 + 1)
+        continue;
+      const before: Faces[] = [];
+      let misses = 0;
+      for (let i = c.i0 - 1; i >= 0; i--) {
+        const column = runsOf(i, runs, first.j0 - 1, first.j1 + 1);
+        const faces = lined(i, column, first);
+        if (!faces) {
+          if (++misses > bridge(c)) break;
+          continue;
+        }
+        for (; misses > 0; misses--) before.push({ ...first, bridged: true });
+        before.push(faces);
+      }
+      if (!before.length) continue;
+      c.i0 -= before.length;
+      c.spans.unshift(...before.reverse());
     }
     /** Thick ink across most of a span, a column or two past an end. */
     const solidPast = (from: number, step: number, s: Faces, reach: number) => {
@@ -737,8 +906,13 @@ export function hollowWalls(
       const t = median(c.spans.map((s) => s.j1 - s.j0 + 1));
       if (length < ELONGATION * t) return false;
       if (c.spans.filter((s) => !s.window).length < 2 * t) return false;
-      // Drawn whole: a dashed line (wall cupboards overhead, a beam) isn't a face.
-      if (c.spans.filter((s) => !s.bridged).length < 0.75 * length) return false;
+      // Faces drawn clean along some of it: a window's frame with a heavy sill against it is mostly lined.
+      const clean = c.spans.filter((s) => !s.window && !s.lined && !s.bridged).length;
+      if (clean < t || clean < CLEAN * length) return false;
+      // Drawn whole: a dashed line (wall cupboards overhead, a beam) or a faint one isn't a face. Its gaps are
+      // short, or it's mostly gaps; a wall meeting the faces, or a mark drawn on them, hides them for longer.
+      const drawn = c.spans.filter((s) => !s.bridged).length;
+      if (drawn < DRAWN * length || dashes(c.spans, t) > 0.25 * length) return false;
       const reach = Math.max(2, Math.round(t / 3));
       return !(
         solidPast(c.i0, -1, c.spans[0]!, reach) && solidPast(c.i1, 1, c.spans[c.spans.length - 1]!, reach)
@@ -747,8 +921,20 @@ export function hollowWalls(
     const filled = new Uint8Array(cols * rows);
     let any = false;
     for (const c of oneFaceEach(walls)) {
+      // Windows left open, unless narrower than any opening: lines between the faces where a dimension
+      // crosses the wall.
+      const open = c.spans.map((s) => !!s.window);
+      for (let k = 0; k < open.length;) {
+        let e = k;
+        while (e < open.length && open[e]) e++;
+        if (e - k < options.minOpening) open.fill(false, k, e);
+        k = Math.max(e, k + 1);
+      }
       c.spans.forEach((s, k) => {
-        if (!s.window) for (let j = s.j0; j <= s.j1; j++) filled[j * cols + c.i0 + k] = 1;
+        if (!open[k]) for (let j = s.j0; j <= s.j1; j++) filled[j * cols + c.i0 + k] = 1;
+        // Heavier ink against a face: 2 in the grid, kept apart from the wall.
+        for (const [h0, h1] of s.lined ?? [])
+          for (let j = h0; j <= h1; j++) filled[j * cols + c.i0 + k] ||= 2;
       });
       any = true;
     }
@@ -760,7 +946,10 @@ export function hollowWalls(
         const py = y + 0.5 - f.origin[1];
         const i = Math.floor(px * f.u[0] + py * f.u[1]);
         const j = Math.floor(px * f.v[0] + py * f.v[1]);
-        if (i >= 0 && j >= 0 && i < cols && j < rows && filled[j * cols + i]) out[y * width + x] = 1;
+        if (i < 0 || j < 0 || i >= cols || j >= rows) continue;
+        const cell = filled[j * cols + i];
+        if (cell === 1) out[y * width + x] = 1;
+        else if (cell === 2 && lining) lining[y * width + x] = 1;
       }
     }
   }
@@ -793,71 +982,160 @@ const swingAngle = (k: number) => ((10 + (75 * k) / (SWING_STEPS - 1)) * Math.PI
 const turned = (closed: Vec2, open: Vec2, phi: number): Vec2 =>
   add(scale(closed, Math.cos(phi)), scale(open, Math.sin(phi)));
 
+/** A swing read as drawn wide open, opened part way, or broken: its score, and the angle its ink ends at. */
+interface Swing {
+  readonly score: number;
+  readonly end: number;
+}
+
+const NO_SWING: Swing = { score: 0, end: 0 };
+
 /**
  * How well a quarter circle about `hinge`, from `closed` (a unit vector along the wall) to `open` (across
- * it), with a radius near `radius`, is drawn: the share of sampled angles with ink at one common radius,
- * and the angle its run of ink ends at (a door drawn opened part way, its leaf at that angle).
+ * it), with a radius near `radius`, is drawn, three ways. `open`: the share of sampled angles with ink at
+ * one common radius, and the angle its run of ink ends at (a door drawn opened part way, its leaf at that
+ * angle). `part`, a door drawn opened part way: a run from the closed door too short to fix a circle's
+ * radius counts, and its score is the share of the arc up to its end that's drawn. `broken` once, by
+ * text or a dimension: the share drawn of an arc from the closed door to the open one. With `whole`, only
+ * the first is read.
  */
-function swingScore(
+function swingScores(
   map: InkMap,
   hinge: Vec2,
   closed: Vec2,
   open: Vec2,
   radius: number,
-): { score: number; end: number } {
+  whole = false,
+): { open: Swing; part: Swing; broken: Swing } {
+  const none = { open: NO_SWING, part: NO_SWING, broken: NO_SWING };
   const lo = radius * 0.8;
   const hi = radius * 1.12;
   const hits: number[][] = [];
+  let inked = 0;
   for (let k = 0; k < SWING_STEPS; k++) {
     const ray = turned(closed, open, swingAngle(k));
     const found: number[] = [];
     for (let r = lo; r <= hi; r += 0.5) if (inkAt(map, add(hinge, scale(ray, r)))) found.push(r);
     hits.push(found);
+    if (found.length) inked++;
   }
+  // Too little ink for any swing worth reading, even bridging every other angle.
+  if (inked < MIN_ARC / 2) return none;
   // Swings are drawn by hand as often as with compasses. A swing is one unbroken curve: the score is its
   // longest run of angles at one radius, bridging single misses (a faint stretch, a crossing line), so
-  // scattered ink that happens to lie at the radius doesn't add up to one.
+  // scattered ink that happens to lie at the radius doesn't add up to one. Broken, it runs from the closed
+  // door to the open one in two pieces, with text or a dimension across it.
   const tol = 1.5 + 0.04 * radius;
   let best = { run: 0, r: 0, from: 0, to: 0 };
+  let broken = { count: 0, r: 0 };
   for (let r = lo; r <= hi; r += 0.5) {
     let run = 0;
     let misses = 0;
+    let count = 0;
+    let first = -1;
+    let last = -1;
+    let runs = 0;
     hits.forEach((found, k) => {
       if (found.some((h) => Math.abs(h - r) <= tol)) {
+        if (run === 0) runs++;
         run += 1 + misses;
         misses = 0;
+        count++;
+        if (first < 0) first = k;
+        last = k;
         if (run > best.run) best = { run, r, from: k - run + 1, to: k };
       } else if (++misses > 1) {
         run = 0;
         misses = 0;
       }
     });
+    if (runs === 2 && first <= 1 && last >= SWING_STEPS - 2 && count > broken.count) broken = { count, r };
   }
+  const rms = Math.max(1, SWING_RMS * radius);
+  /** How deep a swing's line is along a ray, at most. */
+  const deep = Math.max(5, 0.1 * radius);
+  /** The ink nearest radius `r` at the angles from `from` to `to`, if it crosses one line at most of them. */
+  const inkAlong = (r: number, from: number, to: number): Vec2[] | null => {
+    const points: Vec2[] = [];
+    // Crossing one line, a line's width deep: hatching (a chimney's masonry, a fill) crosses every ray two
+    // or three times through the band of radii, or runs along it, so it has ink at every radius.
+    let busy = 0;
+    let drawn = 0;
+    for (let k = from; k <= to; k++) {
+      const found = hits[k]!;
+      if (!found.length) continue;
+      drawn++;
+      if (found.some((h, n) => n > 0 && h - found[n - 1]! > 1.5) || found.length * 0.5 > deep) busy++;
+      let h: number | null = null;
+      for (const x of found)
+        if (Math.abs(x - r) <= tol && (h === null || Math.abs(x - r) < Math.abs(h - r))) h = x;
+      if (h !== null) points.push(add(hinge, scale(turned(closed, open, swingAngle(k)), h)));
+    }
+    return busy > BUSY * drawn ? null : points;
+  };
   // And a circle about the hinge: the corner of a box (a window well, a cupboard) bends through the same
   // band of radii, but the circle through it is smaller, or centred well away from the hinge.
-  const points: Vec2[] = [];
-  for (let k = best.from; k <= best.to; k++) {
-    let h: number | null = null;
-    for (const x of hits[k]!)
-      if (Math.abs(x - best.r) <= tol && (h === null || Math.abs(x - best.r) < Math.abs(h - best.r))) h = x;
-    if (h === null) continue;
-    points.push(add(hinge, scale(turned(closed, open, swingAngle(k)), h)));
-  }
-  const circle = fitCircle(points);
+  const round = (points: readonly Vec2[]) => {
+    const circle = fitCircle(points);
+    return (
+      !!circle &&
+      circle.radius >= 0.75 * radius &&
+      circle.radius <= 1.3 * radius &&
+      distance(circle.centre, hinge) <= Math.max(3, SWING_CENTRE * radius) &&
+      circle.rms <= rms
+    );
+  };
+  const end = swingAngle(best.to);
+  const along = inkAlong(best.r, best.from, best.to);
+  const out = { ...none };
+  if (along && round(along)) out.open = { score: best.run / SWING_STEPS, end };
+  if (whole) return out;
+  // A door drawn opened part way, from the closed door to its leaf: an arc too short to fix a circle's
+  // radius by its bend, so it must keep one distance from a point within a few pixels of the hinge.
   if (
-    !circle ||
-    circle.radius < 0.75 * radius ||
-    circle.radius > 1.3 * radius ||
-    distance(circle.centre, hinge) > Math.max(3, SWING_CENTRE * radius) ||
-    circle.rms > Math.max(1, SWING_RMS * radius)
+    along &&
+    best.from <= 1 &&
+    best.run >= MIN_ARC &&
+    best.to - best.from < SHORT_ARC &&
+    aboutPoint(along, hinge, Math.max(3, 0.05 * radius)) <= rms
   )
-    return { score: 0, end: 0 };
-  return { score: best.run / SWING_STEPS, end: swingAngle(best.to) };
+    out.part = { score: best.run / (best.to + 1), end };
+  if (broken.count >= BROKEN * SWING_STEPS) {
+    const points = inkAlong(broken.r, 0, SWING_STEPS - 1);
+    if (points && round(points)) out.broken = { score: broken.count / SWING_STEPS, end: Math.PI / 2 };
+  }
+  return out;
 }
 
 /** How far a swing's circle may stand from its hinge, and how far its ink from that circle, as shares of its radius. */
 const SWING_CENTRE = 0.2;
 const SWING_RMS = 0.017;
+/** A door drawn opened part way has a swing of this many samples or more (about 36°), and fewer than `SHORT_ARC` (about 55°). */
+const MIN_ARC = 9;
+const SHORT_ARC = 14;
+/** A swing broken once still has this share of it drawn. */
+const BROKEN = 0.6;
+/** A swing's rays cross more than one line at no more than this share of its angles. */
+const BUSY = 0.5;
+
+/**
+ * How far some points are from keeping one distance from a centre within `reach` of `near` (whole pixels):
+ * the least rms spread of their distances.
+ */
+function aboutPoint(points: readonly Vec2[], near: Vec2, reach: number): number {
+  if (points.length < 3) return Infinity;
+  let least = Infinity;
+  const r = Math.floor(reach);
+  for (let dx = -r; dx <= r; dx++)
+    for (let dy = -r; dy <= r; dy++) {
+      if (dx * dx + dy * dy > reach * reach) continue;
+      const c: Vec2 = [near[0] + dx, near[1] + dy];
+      const d = points.map((p) => distance(p, c));
+      const mean = d.reduce((s, v) => s + v, 0) / d.length;
+      least = Math.min(least, Math.sqrt(d.reduce((s, v) => s + (v - mean) ** 2, 0) / d.length));
+    }
+  return least;
+}
 
 /** The circle nearest some points (a least-squares fit of x² + y² + Dx + Ey + F = 0), and their rms distance from it. */
 function fitCircle(points: readonly Vec2[]): { centre: Vec2; radius: number; rms: number } | null {
@@ -909,7 +1187,7 @@ function leafScore(map: InkMap, hinge: Vec2, open: Vec2, radius: number): number
  * How well a door is drawn hung from a jamb (on the wall's line): its swing, with its leaf or a swing clear
  * enough on its own. The hinge is drawn on the face the door opens towards, or on the wall's middle, and
  * often a little along it; each is tried. The leaf is drawn wide open, or where the swing ends (a door drawn
- * opened 45° or 60°).
+ * opened 45° or 60°). Unless `whole`, a swing drawn opened part way or broken by text counts too.
  */
 function doorScore(
   map: InkMap,
@@ -918,23 +1196,41 @@ function doorScore(
   open: Vec2,
   radius: number,
   thickness: number,
+  whole = false,
 ): number {
   let best = 0;
   for (const across of [thickness / 2, 0])
     for (const along of [0, thickness / 2, -thickness / 2]) {
       const hinge = add(jamb, add(scale(open, across), scale(closed, along)));
-      const { score: swing, end } = swingScore(map, hinge, closed, open, radius);
-      if (swing <= best) continue;
-      if (swing >= 0.75) best = swing;
-      else
-        for (const phi of [Math.PI / 2, end, end + Math.PI / 36, end + Math.PI / 18])
-          if (phi <= Math.PI / 2 && leafScore(map, hinge, turned(closed, open, phi), radius) >= 0.5) {
-            best = swing;
-            break;
-          }
+      const leaf = (phi: number) => leafScore(map, hinge, turned(closed, open, phi), radius) >= 0.5;
+      const swings = swingScores(map, hinge, closed, open, radius, whole);
+      const { score: swing, end } = swings.open;
+      if (
+        swing > best &&
+        (swing >= 0.75 ||
+          [Math.PI / 2, end, end + Math.PI / 36, end + Math.PI / 18].some(
+            (phi) => phi <= Math.PI / 2 && leaf(phi),
+          ))
+      )
+        best = swing;
+      if (whole) continue;
+      // Opened part way: the leaf where a short swing from the closed door ends. Its score is the share of
+      // that arc drawn, a little less sure than a door drawn wide open.
+      const part = swings.part;
+      if (
+        PART_OPEN * part.score > best &&
+        [part.end, part.end + Math.PI / 36, part.end + Math.PI / 18].some(leaf)
+      )
+        best = PART_OPEN * part.score;
+      // Broken by text or a dimension: with its leaf drawn wide open.
+      const cut = swings.broken;
+      if (cut.score > best && leaf(Math.PI / 2)) best = cut.score;
     }
   return best;
 }
+
+/** A door drawn opened part way scores this share of one drawn wide open. */
+const PART_OPEN = 0.85;
 
 /** A gap in a wall: the wall's line (a point on it and its direction), its thickness, and the gap along it. */
 interface GapAt {
@@ -950,6 +1246,8 @@ interface GapAt {
    * openings, found from the walls either end of it.
    */
   readonly strict?: boolean;
+  /** Only swings drawn whole: for a wall that's nothing but openings. */
+  readonly whole?: boolean;
 }
 
 /**
@@ -977,14 +1275,14 @@ export function openingIn(
       if (w > options.maxLeaf * 1.1 || w < options.maxLeaf * MIN_LEAF) break;
       const s = hinge === "start" ? a : b;
       const closed = scale(dir, hinge === "start" ? 1 : -1);
-      const score = doorScore(faint, on(s), closed, open, w, thickness);
+      const score = doorScore(faint, on(s), closed, open, w, thickness, gap.whole);
       if (!door || score > door.score)
         door = { score, double: false, hinge, side: side > 0 ? "left" : "right" };
     }
     // A pair's leaves are narrower than the widest single door, and wider than a cupboard's.
     if (w > options.maxLeaf * 1.8 || w < options.maxLeaf * MIN_PAIR) continue;
-    const left = doorScore(faint, on(a), dir, open, w / 2, thickness);
-    const right = doorScore(faint, on(b), scale(dir, -1), open, w / 2, thickness);
+    const left = doorScore(faint, on(a), dir, open, w / 2, thickness, gap.whole);
+    const right = doorScore(faint, on(b), scale(dir, -1), open, w / 2, thickness, gap.whole);
     // Both leaves drawn, though one may be half hidden by a dimension line or a label.
     const pair = Math.min(left, right) >= 0.4 ? (left + right) / 2 : 0;
     if (pair >= 0.6 && (!door || pair >= door.score - 0.05))
@@ -1013,6 +1311,10 @@ export function openingIn(
     return { category: "passage", double: false, hinge: "start", side: "left", confidence: 0.5 };
   return null;
 }
+
+/** Two lines along a stretch, each drawn along most of it, and nothing between: a wall's faces, not a window. */
+const facesOnly = (lines: readonly { share: number }[]) =>
+  lines.length === 2 && lines.every((l) => l.share >= 0.75);
 
 /**
  * Lines of ink along a gap from `a` to `b`, within a wall's thickness of its line: each with the share of
@@ -1219,11 +1521,13 @@ function joinAlong(
         c.u1 = Math.max(c.u1, l.u1);
       } else if (c) {
         const parts = gapParts(map, mask, thick, at, c.u1, l.u0, thickness, options.minOpening);
-        parts.forEach(([a, b], k) => {
+        const read = parts.map(([a, b], k) => {
           const before = k ? a - parts[k - 1]![1] : a - solidFrom;
           const after = k < parts.length - 1 ? parts[k + 1]![0] - b : l.u1 - b;
           const gap = { origin, dir, thickness, a, b, sides: [before, after] as const };
-          const opening = openingIn(map, gap, options, faint);
+          return { a, b, opening: openingIn(map, gap, options, faint) };
+        });
+        casements(read, thickness).forEach(({ a, b, opening }) => {
           const cur = current as Piece | null;
           if (opening && cur) {
             cur.openings.push({ ...opening, a, b });
@@ -1244,6 +1548,39 @@ function joinAlong(
     close();
   }
   return pieces;
+}
+
+/** What a gap's parts hold, in order along it. */
+type PartRead = { a: number; b: number; opening: Omit<RecognizedOpening, "offset" | "width"> | null };
+
+/**
+ * Casement windows: a run of a gap's parts between mullions thinner than the wall, each a window or a door
+ * of one leaf, with two or more of those swings, is one window whose sashes are drawn swung open. (A door
+ * with a sidelight has one swing.)
+ */
+function casements(parts: readonly PartRead[], thickness: number): PartRead[] {
+  const out: PartRead[] = [];
+  const kind = (p: PartRead) => p.opening?.category;
+  const sash = (p: PartRead) => kind(p) === "door" && !p.opening!.double;
+  for (let k = 0; k < parts.length; k++) {
+    let e = k;
+    while (
+      e + 1 < parts.length &&
+      parts[e + 1]!.a - parts[e]!.b < thickness &&
+      [parts[e]!, parts[e + 1]!].every((p) => sash(p) || kind(p) === "window")
+    )
+      e++;
+    const run = parts.slice(k, e + 1);
+    if (run.filter(sash).length >= 2)
+      out.push({
+        a: run[0]!.a,
+        b: run[run.length - 1]!.b,
+        opening: { category: "window", double: false, hinge: "start", side: "left", confidence: 0.8 },
+      });
+    else out.push(...run);
+    k = e;
+  }
+  return out;
 }
 
 const pointOn = (p: Piece, u: number): Vec2 => add(p.origin, scale(p.dir, u));
@@ -1328,7 +1665,7 @@ function runOnThroughOpenings(
         const parts = gapParts(map, mask, thick, at, first, hit.face, w.thickness, options.minOpening);
         if (!parts.length) continue;
         const openings: Piece["openings"] = [];
-        for (const [a, b] of parts) {
+        const read = (a: number, b: number) => {
           const gap = {
             origin: ray.from,
             dir: ray.dir,
@@ -1337,10 +1674,31 @@ function runOnThroughOpenings(
             b,
             sides: [0, 0] as const,
           };
-          const o = openingIn(map, { ...gap, strict: true }, options, faint);
-          if (!o || o.category === "passage") break;
-          openings.push({ ...o, a, b });
+          const o = openingIn(map, { ...gap, strict: true, whole: !ray.straight }, options, faint);
+          return o && o.category !== "passage" ? { ...o, a, b } : null;
+        };
+        for (const [a, b] of parts) {
+          const o = read(a, b);
+          if (!o) break;
+          openings.push(o);
         }
+        // A door hung short of the wall the ray meets, with wall between that wasn't read as one: a stub too
+        // short (a jamb drawn in outline), or a wall with its faces drawn along it but something drawn
+        // against them.
+        const [a, b] = parts[parts.length - 1]!;
+        if (ray.straight && openings.length === parts.length - 1)
+          for (let d = 2; b - d - a >= options.minOpening; d++) {
+            // Where the stub's end is drawn across the wall.
+            let ink = 0;
+            for (let o = -w.thickness / 2; o <= w.thickness / 2; o++) if (inkAt(map, at(b - d, o))) ink++;
+            if (ink < 0.6 * (w.thickness + 1)) continue;
+            if (d > ELONGATION * w.thickness && !facesOnly(linesAcross(map, at, b - d, b, w.thickness)))
+              continue;
+            const o = read(a, b - d);
+            if (o?.category !== "door") continue;
+            openings.push(o);
+            break;
+          }
         if (openings.length < parts.length) continue;
         if (ray.straight) {
           const u = ends[wi]![which];
@@ -1512,9 +1870,11 @@ export function recognizePlan(
   const thick = thickInk(map, options.minThickness);
   let theta = angle ?? mainDirection(thick, width, height);
   // Walls drawn hollow are filled in, so from here on they read like walls drawn solid.
-  const mask = hollowWalls(map, thick, theta, options);
-  const aslant = hollowWalls(map, thick, theta + Math.PI / 4, options);
-  for (let i = 0; i < mask.length; i++) mask[i] ||= thick[i]! || aslant[i]!;
+  // Heavier ink drawn against a hollow wall's face (a closet's lining) isn't a wall of its own.
+  const lining = new Uint8Array(width * height);
+  const mask = hollowWalls(map, thick, theta, options, lining);
+  const aslant = hollowWalls(map, thick, theta + Math.PI / 4, options, lining);
+  for (let i = 0; i < mask.length; i++) if (!mask[i] && ((thick[i] && !lining[i]) || aslant[i])) mask[i] = 1;
   let bands = [
     ...bandsAlong(mask, width, height, theta, options),
     ...bandsAlong(mask, width, height, theta + Math.PI / 2, options),
